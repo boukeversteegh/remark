@@ -44,7 +44,7 @@ const t1 = [
 const t2 = [
   'Intro prose.', '',
   '- Bouke (2026-09-03 11:00): a plain-dash thread root <!--thread-->', '',
-  '  - [ ] Claude: checkbox reply under plain root',
+  '  - [ ] Claude (2026-09-03 11:01): checkbox reply under plain root',
 ].join('\n');
 {
   const th = threads(t2);
