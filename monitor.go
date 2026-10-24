@@ -251,6 +251,7 @@ func monNestedComment(text string) bool {
 type monSavedState struct {
 	Hash  string     `json:"hash"`
 	Items []*monItem `json:"items"`
+	Tasks []*monTask `json:"tasks,omitempty"`
 }
 
 func monStatePath(as, file string) string {
@@ -272,8 +273,8 @@ func monLoadState(as, file string) *monSavedState {
 	return &st
 }
 
-func monSaveState(as, file, hash string, items []*monItem) {
-	b, _ := json.Marshal(monSavedState{Hash: hash, Items: items})
+func monSaveState(as, file, hash string, items []*monItem, tasks []*monTask) {
+	b, _ := json.Marshal(monSavedState{Hash: hash, Items: items, Tasks: tasks})
 	os.WriteFile(monStatePath(as, file), b, 0o644)
 }
 
@@ -498,7 +499,8 @@ func monThreadScope(items []*monItem, sels []string, mine bool, as string) map[s
 }
 
 type monEvent struct {
-	Type      string   `json:"type"` // comment | toggle | seen
+	Type      string   `json:"type"` // comment | toggle | seen | edit (a task-list box flipped)
+	Line      int      `json:"line,omitempty"` // edit-events: the 1-based line, Text is the full line
 	File      string   `json:"file"`
 	Author    string   `json:"author"`
 	Time      string   `json:"time,omitempty"`
@@ -624,6 +626,11 @@ func monDiff(file string, oldItems, newItems []*monItem) []monEvent {
 		}
 		prev, existed := old[it.Key]
 		if !existed {
+			// a tick in the comment's own task list changes its key but is not
+			// a new comment: the task diff reports it as an edit of that line
+			if ed := oldByTime[it.Author+"|"+it.Time]; ed != nil && it.Time != "" && taskBoxesOnly(ed.Text, it.Text) {
+				continue
+			}
 			evs = append(evs, monEvent{Type: "comment", File: file, Author: it.Author,
 				Time: it.Time, Checked: it.Checked, Section: it.Section, Thread: it.Thread, Root: it.Root, Parent: it.Parent, To: it.To, Text: it.Text, Tags: it.Tags})
 			// an edit that changed the tags: say so, after the comment event
@@ -880,6 +887,7 @@ func runMonitor(args []string) {
 	type fileState struct {
 		hash  [32]byte
 		items []*monItem
+		tasks []*monTask
 	}
 	states := map[string]*fileState{}
 	backlogSkipped := map[string]int{} // unread beyond the cap, reported once
@@ -888,15 +896,17 @@ func runMonitor(args []string) {
 		if b, err := os.ReadFile(f); err == nil {
 			st.hash = sha256.Sum256(b)
 			st.items = monParse(string(b))
+			st.tasks = monTasks(string(b))
 			if *as != "" {
 				// catch-up: start from the predecessor's baseline so the
 				// first tick replays whatever this identity missed
 				if saved := monLoadState(*as, f); saved != nil && saved.Hash != fmt.Sprintf("%x", st.hash) {
 					fmt.Fprintf(os.Stderr, "remark monitor: %s changed while no monitor ran — replaying missed events\n", filepath.Base(f))
 					st.items = saved.Items
+					st.tasks = saved.Tasks // nil from an older build: ticks start counting now
 					st.hash = [32]byte{} // force the first tick to diff
 				} else {
-					monSaveState(*as, f, fmt.Sprintf("%x", st.hash), st.items)
+					monSaveState(*as, f, fmt.Sprintf("%x", st.hash), st.items, st.tasks)
 				}
 			}
 		}
@@ -983,7 +993,12 @@ func runMonitor(args []string) {
 			if scoped {
 				inScope = monThreadScope(items, threadSels, *mine, *as)
 			}
-			for _, ev := range monDiff(filepath.Base(f), st.items, items) {
+			tasks := monTasks(string(b))
+			if st.tasks == nil {
+				st.tasks = tasks // first sight (catch-up from an older state): a baseline
+			}
+			evList := append(monDiff(filepath.Base(f), st.items, items), monTaskDiff(f, filepath.Base(f), st.tasks, tasks)...)
+			for _, ev := range evList {
 				if dmFile != "" && presenceNormPath(f) == dmFile {
 					ev.Dm = true
 					// addressed to another instance of this name: not ours
@@ -1056,6 +1071,16 @@ func runMonitor(args []string) {
 						}
 					case "stamped":
 						mark = "🕒" // a (now) placeholder received its real stamp
+					case "edit":
+						mark = "✎" // a task-list box flipped: say which line
+						if ev.Author == "" {
+							ev.Author = "someone" // ticked in an editor: no actor on record
+						}
+						if ev.Checked {
+							suffix = fmt.Sprintf(" (line %d checked)", ev.Line)
+						} else {
+							suffix = fmt.Sprintf(" (line %d unchecked)", ev.Line)
+						}
 					case "reaction":
 						mark = "🙂"
 						if len(ev.Added) > 0 {
@@ -1102,8 +1127,9 @@ func runMonitor(args []string) {
 			}
 			st.hash = h
 			st.items = items
+			st.tasks = tasks
 			if *as != "" {
-				monSaveState(*as, f, fmt.Sprintf("%x", h), items)
+				monSaveState(*as, f, fmt.Sprintf("%x", h), items, tasks)
 			}
 		}
 	}

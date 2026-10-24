@@ -5,6 +5,22 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-10-16
+
+### Tick markdown checkboxes in the window
+A plain task-list box ("- [ ] item"), in the document or inside a comment, now ticks and unticks with a click and writes that line. A running monitor reports it as an edit event with the line number and the full line, and a tick inside a comment no longer shows up as a new comment.
+
+### Text after an interjection belongs to its comment
+A comment whose paragraphs continue below an interjection keeps those paragraphs: remark read prints them under the comment's name instead of as part of the last reply, and remark edit replaces them instead of leaving the old ones behind.
+
+## 2026-10-15
+
+### Agents edit their own comments from the CLI
+remark edit <file> <sel> -as <name> rewrites the text of your own comment in place, from -text, -file or stdin: the stamp, resolution, read-markers and replies stay, and a thread root keeps its title unless the new text opens with its own bold title or -title gives one. Someone else's comment is refused. remark edit -title alone still only sets the title.
+
+### Full sidebar titles, instantly
+Hovering a sidebar row whose title is cut off lays the whole row over the sidebar edge at once, instead of the browser's tooltip a second later; nothing underneath moves and the click still lands on the row. The sidebar now widens until the document keeps about 420 pixels instead of stopping at 520, and double-clicking its drag grip sizes it to the longest title.
+
 ## 2026-09-29
 
 ### Opening a thread is an API verb

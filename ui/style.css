@@ -866,6 +866,20 @@ body.mobile #outlineDrag { display: none !important; }
 .ostat.open { background: #d29922; }
 .ostat.done { background: var(--ok); }
 .otrow .otxt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a cut-off row's full-width copy, laid over the original on hover: fixed,
+   so it reaches past the sidebar edge without reflowing anything, and
+   click-through, so the row underneath still takes the click */
+#outline .opeek {
+  position: fixed; z-index: 60; margin: 0; pointer-events: none;
+  width: max-content; box-sizing: border-box;
+  background-color: var(--bg); color: var(--fg);
+  box-shadow: 0 2px 10px rgba(0,0,0,.14), 0 0 0 1px var(--border-soft);
+}
+/* the sidebar lives inside #main's stacking context, which the resize grip
+   (a body child, z 45) sits above: hide the grip while a copy pokes out,
+   or it shows through the text */
+body.outline-peeking #outlineDrag { visibility: hidden; }
+#outline .opeek .otxt, #outline .opeek .otitle { overflow: visible; text-overflow: clip; white-space: normal; flex: 1 1 auto; }
 
 /* margin mode: use the full width; the user drags the divider to pick the
    split (--split = document share). Only on very large screens does the
@@ -931,6 +945,9 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.014em; font
   border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
 #doc li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
+/* a wired task box ticks the line in the file */
+#doc input[type=checkbox].taskbox { cursor: pointer; }
+#doc input[type=checkbox].taskbox:hover { border-color: var(--accent); }
 #doc li:has(> input[type=checkbox]:checked) { color: var(--muted); }
 #doc img { max-width: 100%; border-radius: 8px; }
 #doc hr { border: 0; border-top: 1px solid var(--border-soft); margin: 2em 0; }

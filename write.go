@@ -38,6 +38,9 @@ var (
 type writeArgs struct {
 	file, sel, as, text, textFile, title, after, section, to string
 	end, plain, stdin, subthread, again, asJSON, opener      bool
+	// keepTitle: a body edit on a thread root keeps the root's title unless
+	// the new text brings its own (the CLI; the window sends the whole text)
+	keepTitle bool
 }
 
 // writeRecentDuplicate finds a comment by `as` among candidates carrying the
@@ -383,15 +386,19 @@ var (
 	editSoloRe = regexp.MustCompile(`^\*\*[^*]+\*\*$`)
 )
 
-// remark edit <file> <selector> -title "text": deliberate edits to an
-// existing comment — today that is only the thread's title. The title is
+// remark edit <file> <selector> -as <name> [-text|-file|stdin] rewrites the
+// body of your own comment; -title alone sets the thread's title. The title is
 // written in the one form the window renders as a title (the bold alone as
 // the root's inline text), replacing an existing title whether it sat
 // inline or alone on the first body line, and moving any prose that sat
 // inline down into the body — the exact restructure hands get wrong.
 func runEdit(args []string) {
 	a := writeParseArgs(args)
-	if a.file == "" || a.sel == "" || strings.TrimSpace(a.title) == "" {
+	if a.text != "" || a.textFile != "" || a.stdin || strings.TrimSpace(a.title) == "" {
+		runEditBody(a)
+		return
+	}
+	if a.file == "" || a.sel == "" {
 		fmt.Fprintln(os.Stderr, "usage: remark edit <file> <selector> -title <text>")
 		os.Exit(2)
 	}
@@ -438,6 +445,30 @@ func runEdit(args []string) {
 	fmt.Printf("titled %s at line %d\n", a.sel, line)
 }
 
+// runEditBody rewrites the body of your own comment in place: same bullet,
+// author, stamp, resolution and markers, replies kept under it. A thread
+// root keeps its title unless the new text opens with a bold title of its
+// own or -title gives one.
+func runEditBody(a writeArgs) {
+	if a.file == "" || a.sel == "" || a.as == "" {
+		fmt.Fprintln(os.Stderr, "usage: remark edit <file> <selector> -as <name> [-title <t>] [-json] [-text <text> | -file <path> | stdin]\n"+
+			"       remark edit <file> <selector> -title <text>")
+		os.Exit(2)
+	}
+	a.text = writeBody(a)
+	a.keepTitle = true
+	out, err := writeEdit(a, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "remark edit: "+err.Error())
+		os.Exit(1)
+	}
+	if a.asJSON {
+		writeJSONOut(out)
+		return
+	}
+	fmt.Printf("edited %s at line %d\n", a.sel, out["line"])
+}
+
 // writeEdit replaces one comment's body, keeping its bullet form, author,
 // stamp and first-line markers. opener, when given, changes the form: a
 // checkbox item carries its own resolution, a plain one carries none.
@@ -475,7 +506,15 @@ func writeEdit(a writeArgs, opener *bool) (map[string]any, error) {
 		if opener != nil {
 			checkbox = *opener
 		}
-		item := writeItemLines(n.indent, checkbox, n.author, n.time, "", a.text)
+		title := ""
+		if n.parent == nil {
+			if strings.TrimSpace(a.title) != "" {
+				title = a.title
+			} else if a.keepTitle && n.title != "" && !editBoldRe.MatchString(strings.TrimSpace(a.text)) {
+				title = n.title
+			}
+		}
+		item := writeItemLines(n.indent, checkbox, n.author, n.time, title, a.text)
 		if checkbox && n.checked {
 			item[0] = strings.Replace(item[0], "- [ ] ", "- [x] ", 1)
 		}
@@ -488,13 +527,16 @@ func writeEdit(a writeArgs, opener *bool) (map[string]any, error) {
 		}
 		out := append([]string{}, lines[:n.start]...)
 		out = append(out, item...)
+		// each child up to its honest block end: a node's span runs on over
+		// the parent text that resumes after an interjection, and that text
+		// is the old body the new text replaces, not part of the child
 		for _, c := range n.children {
 			out = append(out, "")
-			for l := c.start; l <= readSubtreeLast(lines, c); l++ {
+			for l := c.start; l <= readBlockLast(lines, c); l++ {
 				out = append(out, lines[l])
 			}
 		}
-		end := readSubtreeLast(lines, n)
+		end := readBlockLast(lines, n)
 		out = append(out, lines[end+1:]...)
 		line = n.start + 1
 		return strings.ReplaceAll(strings.Join(out, "\n"), "\r\n", "\n"), nil

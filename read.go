@@ -28,6 +28,9 @@ type readNode struct {
 	author, time, text, section, title string
 	indent                             int
 	start, ownEnd                      int // 0-based line span of the comment's own lines
+	// tails: the comment's text that resumes after an interjection, as
+	// [start, end) line spans below its children
+	tails [][2]int
 	checked, resolvable                bool
 	parent                             *readNode
 	children                           []*readNode
@@ -43,17 +46,40 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 	rootIndent := -1
 	var stack []*readNode
 	var last *readNode
+	// cur owns the text lines being read: last, or an ancestor whose text
+	// resumed below an interjection (then tailStart is where that began)
+	var cur *readNode
+	tailStart := -1
 
 	closeLast := func(end int) {
 		if last != nil && last.ownEnd == 0 {
 			last.ownEnd = end
 		}
+		if cur != nil && tailStart >= 0 {
+			cur.tails = append(cur.tails, [2]int{tailStart, end})
+		}
+		tailStart = -1
 	}
 	flush := func(end int) {
 		closeLast(end)
 		rootIndent = -1
 		stack = nil
 		last = nil
+		cur = nil
+	}
+	// a text line belongs to the deepest comment shallower than it — the
+	// window's rule (ui/parser.js parseItemTree). Text shallower than the
+	// current comment's body ends that comment: its parent is talking again.
+	own := func(i, indent int) {
+		for len(stack) > 1 && stack[len(stack)-1].indent >= indent {
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) == 0 || stack[len(stack)-1] == cur {
+			return
+		}
+		closeLast(i)
+		cur = stack[len(stack)-1]
+		tailStart = i
 	}
 
 	for i, line := range lines {
@@ -97,6 +123,8 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 			if !isItem {
 				if ind == 0 && rootIndent >= 0 {
 					flush(i)
+				} else if rootIndent >= 0 && last != nil {
+					own(i, ind) // a plain list line in somebody's body
 				}
 				continue
 			}
@@ -132,11 +160,13 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 			stack = append(stack, n)
 			all = append(all, n)
 			last = n
+			cur = n
 			continue
 		}
-		if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" && indent > last.indent {
+		if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" && indent > 0 {
+			own(i, indent)
 			// body line; a root's bold first body line names the thread
-			if last.indent == 0 && last.title == "" {
+			if cur == last && last.indent == 0 && last.title == "" {
 				if tm := monTitleRe.FindStringSubmatch(strings.TrimSpace(line)); tm != nil && last.text == "" {
 					last.title = tm[1]
 				} else if tm := monTitleRe.FindStringSubmatch(last.text); tm != nil {
@@ -266,6 +296,16 @@ func readBlockEnd(lines []string, n *readNode) int {
 	return end
 }
 
+// readBlockLast is the last line of n's block (readBlockEnd), blank
+// separators excluded — the span to rewrite or remove when n changes.
+func readBlockLast(lines []string, n *readNode) int {
+	end := readBlockEnd(lines, n) - 1
+	for end > n.start && strings.TrimSpace(lines[end]) == "" {
+		end--
+	}
+	return end
+}
+
 // readIsCommentLine reports whether a list line is a signed comment rather
 // than body content (a plain bullet, a task box, a table row).
 func readIsCommentLine(l string) bool {
@@ -302,10 +342,14 @@ func readSubtreeLast(lines []string, n *readNode) int {
 }
 
 func readSubtreeEnd(n *readNode) int {
-	for len(n.children) > 0 {
-		n = n.children[len(n.children)-1]
+	end := n.ownEnd
+	for _, t := range n.tails {
+		end = max(end, t[1])
 	}
-	return n.ownEnd
+	for _, c := range n.children {
+		end = max(end, readSubtreeEnd(c))
+	}
+	return end
 }
 
 // readCountBelow counts the COMMENTS under n. A bare reply — reader tags, an
@@ -356,6 +400,24 @@ func readPrintOwn(lines []string, n *readNode) {
 	}
 }
 
+// readPrintTails prints n's text that resumes below an interjection, under
+// a line naming whose it is: by indent alone it reads as the last reply's
+func readPrintTails(lines []string, n *readNode) {
+	for _, t := range n.tails {
+		end := t[1]
+		for end > t[0] && strings.TrimSpace(lines[end-1]) == "" {
+			end--
+		}
+		if end <= t[0] {
+			continue
+		}
+		fmt.Printf("     │ %s↩ %s (%s) continues:\n", strings.Repeat(" ", n.indent+2), n.author, n.time)
+		for i := t[0]; i < end; i++ {
+			fmt.Printf("%5d│ %s\n", i+1, lines[i])
+		}
+	}
+}
+
 func readPrintTree(lines []string, n *readNode, depth int) {
 	readPrintOwn(lines, n)
 	if depth == 0 {
@@ -363,11 +425,13 @@ func readPrintTree(lines []string, n *readNode, depth int) {
 			fmt.Printf("     │ %s… %d deeper repl%s hidden (raise -depth)\n",
 				strings.Repeat(" ", n.indent+2), c, map[bool]string{true: "y", false: "ies"}[c == 1])
 		}
+		readPrintTails(lines, n)
 		return
 	}
 	for _, ch := range n.children {
 		readPrintTree(lines, ch, depth-1)
 	}
+	readPrintTails(lines, n)
 }
 
 func runRead(args []string) {

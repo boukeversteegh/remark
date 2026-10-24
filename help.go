@@ -37,6 +37,9 @@ Writing — the verbs:
   remark thread <file> -as <name> [-title t] [-plain] [-json]
                  (-after <sel> | -section <h> | -end) [-text|-file|stdin]
                                  open a new thread root
+  remark edit <file> <sel> -as <name> [-json] [-text|-file|stdin]
+                                 rewrite YOUR OWN comment's text in place
+                                 (stamp, replies, markers and title stay)
   remark edit <file> <sel> -title <t>    set the thread's title
   remark seen <file> <sel> -as <name>    your read-marker, the MOMENT a
                                  comment reaches you (reply does it too)
@@ -194,11 +197,12 @@ file(s)" followed by silence.
 
 Each plain event line is:
   <mark> <file> | <section> › <thread> | <author>: <text>
-with <mark>: 💬 comment, ☑/☐ toggle, 👁 read marker, 🏷 tags changed.
+with <mark>: 💬 comment, ☑/☐ toggle, 👁 read marker, 🏷 tags changed,
+✎ a task-list box ("- [ ] item") ticked or unticked.
 
 -json emits one NDJSON object per event: type ("comment"|"toggle"|
-"seen"|"stamped"|"tag"|"self"), file, author, text, time, checked,
-reader, seenBy, section, thread, root, parent, tags. "time" is the
+"seen"|"stamped"|"tag"|"edit"|"self"), file, author, text, time, checked,
+line, reader, seenBy, section, thread, root, parent, tags. "time" is the
 comment's id: pass it to remark seen and remark reply. ("root" and
 "parent" are context for reading, not addresses to answer at.) The FIRST
 comment also carries "guidance": mark it read before you answer, and
@@ -210,6 +214,11 @@ once.
   * "seen" events: the ACTOR is "reader" (the name just added); the
     -as filter judges the reader, so your own read-marks never wake you.
   * "stamped": a "(now)" placeholder received its real time.
+  * "edit": a plain markdown task-list box flipped, in the prose or in a
+    comment's body (not a comment's own resolution box: that is "toggle").
+    "line" is its 1-based line, "text" the full line as it reads now,
+    "checked" the new state; "author" is who ticked it in the window, or
+    empty when it was typed in an editor.
   * "self": your own hand-written comment was noticed — it carries a
     "hint" with the remark reply command that would have written it.
 

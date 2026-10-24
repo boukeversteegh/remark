@@ -239,6 +239,11 @@ func readNodeBody(lines []string, n *readNode) string {
 		}
 		b = append(b, strings.TrimSpace(l))
 	}
+	for _, t := range n.tails { // its text below an interjection
+		for i := t[0]; i < t[1] && i < len(lines); i++ {
+			b = append(b, strings.TrimSpace(lines[i]))
+		}
+	}
 	return strings.Join(b, "\n")
 }
 

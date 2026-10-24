@@ -607,6 +607,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/seen", authed(handleVerbSeen))
 	mux.HandleFunc("POST /api/edit", authed(handleVerbEdit))
 	mux.HandleFunc("POST /api/delete", authed(handleVerbDelete))
+	mux.HandleFunc("POST /api/check", authed(handleVerbCheck))
 	mux.HandleFunc("POST /api/thread", authed(handleVerbThread))
 	mux.HandleFunc("GET /api/events", authed(handleEvents))
 	mux.HandleFunc("GET /api/pickfile", authed(func(w http.ResponseWriter, r *http.Request) {

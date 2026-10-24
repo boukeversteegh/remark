@@ -97,6 +97,47 @@ function linkCommentRefs(rootNode) {
   }
 }
 
+// markdown task lists ("- [ ] item") tick in place. The renderer's boxes
+// are matched, in order, to the task lines of the source they came from;
+// when the counts disagree nothing is wired, so a click can never land on
+// the wrong line. The server checks the line's text again before writing.
+const TASK_LINE_RE = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
+function taskLinesOf(srcLines, nos) {
+  const out = [];
+  let inFence = false;
+  srcLines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) { inFence = !inFence; return; }
+    if (inFence || nos[i] < 0 || !TASK_LINE_RE.test(l)) return;
+    out.push(nos[i]);
+  });
+  return out;
+}
+function wireTaskBoxes(els, lineNos) {
+  const boxes = [];
+  for (const e of els) boxes.push(...e.querySelectorAll('input[type=checkbox]'));
+  if (!boxes.length || boxes.length !== lineNos.length || !S.path) return;
+  boxes.forEach((box, i) => {
+    const no = lineNos[i];
+    box.disabled = false;
+    box.classList.add('taskbox');
+    box.title = 'Tick this item — line ' + (no + 1);
+    box.addEventListener('click', e => e.stopPropagation());
+    box.addEventListener('change', async () => {
+      const text = S.parsed.lines[no];
+      box.disabled = true;
+      const res = await api('POST', '/api/check?path=' + encodeURIComponent(S.path),
+        { line: no + 1, text, checked: box.checked, as: S.me || '' });
+      if (res.status !== 200) {
+        box.checked = !box.checked;
+        box.disabled = false;
+        toast('warn', (res.json && res.json.error) || 'Could not tick that item.');
+        return;
+      }
+      await reloadDoc();
+    });
+  });
+}
+
 // fence-aware split of a comment body into paragraph chunks; chunk hashes
 // line up with RvParser.itemParagraphs so interjections can anchor on them
 function mdChunks(mdText) {
@@ -1370,6 +1411,11 @@ function render() {
     el.className = 'block';
     el.dataset.key = block.key;
     el.innerHTML = md(block.text);
+    if (S.parsed.lines) {
+      const nos = [];
+      for (let ln = block.startLine; ln <= block.endLine; ln++) nos.push(ln);
+      wireTaskBoxes([el], taskLinesOf(S.parsed.lines.slice(block.startLine, block.endLine + 1), nos));
+    }
     highlightIn(el);
   addCopyButtons(el);
     markExternalLinks(el);
@@ -2054,6 +2100,7 @@ function buildItem(item, opts) {
       const body = document.createElement('div');
       body.className = 'cbody';
       let chunks = mdChunks(seg.md);
+      const segParas = [];
       // a tag row at the end of the body (a last paragraph of nothing but
       // tags) is already on the header as chips — not repeated as text
       const lastText = item.segments.map(s => s.type).lastIndexOf('text') === si;
@@ -2065,6 +2112,7 @@ function buildItem(item, opts) {
         const pe = document.createElement('div');
         pe.className = 'cpara';
         pe.innerHTML = md(chunk);
+        segParas.push(pe);
         highlightIn(pe);
         addCopyButtons(pe);
         markExternalLinks(pe);
@@ -2086,6 +2134,7 @@ function buildItem(item, opts) {
           body.appendChild(buildEditor(ikey, { item: item, paraHash: pHash }));
         }
       });
+      if (seg.part) wireTaskBoxes(segParas, taskLinesOf(seg.part.lines, seg.part.nos));
       if (pendingLi) {
         // this text continues the interrupted list: hang the cards inside
         // the li they were nested under, then splice the two list halves
@@ -4145,20 +4194,26 @@ document.addEventListener('keydown', e => {
 // the sidebar's right edge drags to resize it; the width is a device
 // preference so a phone never inherits a monitor-sized sidebar
 function wireOutlineResize() {
-  if (S.mobile || $('#outlineDrag')) return;
+  // wired even in the phone layout: a window launched narrow and widened
+  // later needs the grip, and the CSS hides it while the layout is mobile
+  if ($('#outlineDrag')) return;
   const h = document.createElement('div');
   h.id = 'outlineDrag';
-  h.title = 'Drag to resize the sidebar';
+  h.title = 'Drag to resize the sidebar — double-click to fit the longest title';
   document.body.appendChild(h);
   const apply = w => document.documentElement.style.setProperty('--outlinew', w + 'px');
+  // the document column keeps at least ~420px, so a wide sidebar can show
+  // long titles without squeezing the board to nothing
+  const clamp = w => Math.round(Math.min(Math.max(520, window.innerWidth / (S.zoom || 1) - 420), Math.max(180, w)));
   if (PREFS.outlineW) apply(PREFS.outlineW);
   h.addEventListener('pointerdown', e => {
     e.preventDefault();
+    hideOutlinePeek();
     try { h.setPointerCapture(e.pointerId); } catch (err) { }
     h.classList.add('dragging');
     let w = PREFS.outlineW || 268;
     const move = ev => {
-      w = Math.round(Math.min(520, Math.max(180, ev.clientX / (S.zoom || 1))));
+      w = clamp(ev.clientX / (S.zoom || 1));
       apply(w);
       scheduleLayout();
     };
@@ -4171,6 +4226,67 @@ function wireOutlineResize() {
     h.addEventListener('pointermove', move);
     h.addEventListener('pointerup', up);
   });
+  // double-click: widen (or narrow) to exactly what the longest title needs
+  h.addEventListener('dblclick', () => {
+    const nav = $('#outline');
+    if (!nav) return;
+    let need = 0;
+    for (const t of nav.querySelectorAll('.otrow .otxt, .orow .otitle, .obrow .otxt')) {
+      need = Math.max(need, t.scrollWidth - t.clientWidth);
+    }
+    const w = clamp((PREFS.outlineW || 268) + need + 4);
+    apply(w);
+    scheduleLayout();
+    setPref('outlineW', w);
+  });
+}
+
+// hovering a sidebar row whose title is cut off lays a copy of the row over
+// it at its natural width, reaching past the sidebar edge — instantly, and
+// without moving anything (the native title tooltip takes a second to show)
+let outlinePeek = null, outlinePeekRow = null;
+function hideOutlinePeek() {
+  if (outlinePeek) outlinePeek.remove();
+  outlinePeek = outlinePeekRow = null;
+  document.body.classList.remove('outline-peeking');
+}
+function showOutlinePeek(row) {
+  if (row === outlinePeekRow) return;
+  hideOutlinePeek();
+  const cut = [...row.querySelectorAll('.otxt, .otitle')].some(t => t.scrollWidth > t.clientWidth + 1);
+  if (!cut) return;
+  const nav = $('#outline');
+  const z = S.zoom || 1;
+  const r = row.getBoundingClientRect();
+  const peek = row.cloneNode(true);
+  peek.removeAttribute('draggable');
+  peek.classList.remove('dragging', 'dropbefore', 'dropafter', 'dropgroup');
+  peek.classList.add('opeek');
+  const bg = getComputedStyle(row).backgroundColor;
+  peek.style.backgroundImage = `linear-gradient(${bg}, ${bg})`;
+  peek.style.left = r.left / z + 'px';
+  peek.style.top = r.top / z + 'px';
+  peek.style.minWidth = r.width / z + 'px';
+  peek.style.maxWidth = Math.max(r.width / z, window.innerWidth / z - r.left / z - 12) + 'px';
+  nav.appendChild(peek);
+  document.body.classList.add('outline-peeking');
+  outlinePeek = peek;
+  outlinePeekRow = row;
+}
+function wireOutlinePeek() {
+  const nav = $('#outline');
+  if (!nav || nav.dataset.peek) return;
+  nav.dataset.peek = '1';
+  nav.addEventListener('mouseover', e => {
+    if (S.mobile || S.dragThread) return;
+    const row = e.target.closest && e.target.closest('.otrow, .orow, .obrow');
+    if (row && !row.classList.contains('opeek') && nav.contains(row)) showOutlinePeek(row);
+    else hideOutlinePeek();
+  });
+  nav.addEventListener('mouseleave', hideOutlinePeek);
+  nav.addEventListener('scroll', hideOutlinePeek, { passive: true });
+  nav.addEventListener('dragstart', hideOutlinePeek);
+  nav.addEventListener('pointerdown', hideOutlinePeek);
 }
 
 // single-thread mode: the toolbar toggle enters on the thread the scroll
@@ -4249,6 +4365,8 @@ function wireOutlineDrop(nav) {
 
 function buildOutline() {
   const nav = $('#outline');
+  hideOutlinePeek();
+  wireOutlinePeek();
   nav.innerHTML = '';
   nav.appendChild(buildPresence());
   nav.appendChild(buildNotifications());
@@ -4331,7 +4449,6 @@ function buildOutline() {
     const title = document.createElement('span');
     title.className = 'otitle';
     title.textContent = sec.block.headingText.replace(/[#*_`\[\]]/g, '');
-    title.title = title.textContent;
     row.appendChild(title);
     row.addEventListener('click', () => {
       const go = () => {
@@ -4405,7 +4522,6 @@ function buildOutline() {
       txt.className = 'otxt';
       txt.textContent = th.title ||
         ((th.author ? th.author + ': ' : '') + th.bodyMd.split('\n')[0].replace(/[#*_`>\[\]]/g, '').slice(0, 46));
-      txt.title = txt.textContent;
       trow.appendChild(txt);
       // the thread's tags (its comments' union), a few chips and a count
       const ttags = [...subtreeTags(th)];
