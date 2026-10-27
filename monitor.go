@@ -41,11 +41,14 @@ type monItem struct {
 	To         string   `json:"to,omitempty"`     // DM channels: the instance (sid) this comment is addressed to
 	Text       string   `json:"text"`
 	Indent     int      `json:"indent"`
-	Key        string   `json:"key"`
-	Tags       []string `json:"tags,omitempty"`      // effective: written in the text plus reader tags (bare-tag replies)
-	Reactions  []string `json:"reactions,omitempty"` // emoji given by bare replies, in first-seen order
-	Bare       bool     `json:"bare,omitempty"`      // a reply that is nothing but tags: tags its parent, not a comment
-	body       string   // the full own text, for the tag scan (Text is capped)
+	// Nest: the indent of the thread's root — 0, or the text column of the
+	// document list item a thread sits under. A root has Indent == Nest.
+	Nest      int      `json:"nest,omitempty"`
+	Key       string   `json:"key"`
+	Tags      []string `json:"tags,omitempty"`      // effective: written in the text plus reader tags (bare-tag replies)
+	Reactions []string `json:"reactions,omitempty"` // emoji given by bare replies, in first-seen order
+	Bare      bool     `json:"bare,omitempty"`      // a reply that is nothing but tags: tags its parent, not a comment
+	body      string   // the full own text, for the tag scan (Text is capped)
 }
 
 // monListFlag collects a repeatable, comma-separable string flag.
@@ -293,6 +296,14 @@ func monIsRoot(text string) bool {
 	return !monSymbolRe.MatchString(author) && len(words) <= 3
 }
 
+func (it *monItem) isRoot() bool { return it.Indent == it.Nest }
+
+// monNestedRoot: a thread root nested under a document list item carries
+// the explicit marker (the window's rule, ui/parser.js isNestedRoot)
+func monNestedRoot(ind int, text string) bool {
+	return ind > 0 && monMarkerRe.MatchString(text) && monNestedComment(text)
+}
+
 // monParse extracts all comment items with their context.
 func monParse(content string) []*monItem {
 	content = strings.TrimPrefix(content, "\ufeff") // a BOM must not hide the first heading
@@ -350,13 +361,14 @@ func monParse(content string) []*monItem {
 				isItem = true
 			}
 			if !isItem {
-				if ind == 0 && rootIndent >= 0 {
+				if rootIndent >= 0 && ind <= rootIndent {
 					flushThread()
 				}
 				continue
 			}
 		}
 		if isItem {
+			raw := text
 			seenBy := monParseSeen(text)
 			to := ""
 			if tm := monToRe.FindStringSubmatch(text); tm != nil {
@@ -369,18 +381,23 @@ func monParse(content string) []*monItem {
 					continue
 				}
 				rootIndent = 0
+			} else if (rootIndent < 0 || ind <= rootIndent) && monNestedRoot(ind, raw) {
+				rootIndent = ind // a thread under a document list item
 			} else if rootIndent < 0 {
 				continue // nested item outside any thread (task list)
+			} else if ind <= rootIndent {
+				flushThread() // an authored list line beside the thread, not in it
+				continue
 			}
 			author, ts, rest, _ := monParseAuthor(monMarkerRe.ReplaceAllString(text, ""))
 			it := &monItem{
 				Author: author, Time: ts,
 				Checked: checked && resolvable, Resolvable: resolvable,
 				SeenBy: seenBy, To: to,
-				Section: section, Indent: ind,
+				Section: section, Indent: ind, Nest: rootIndent,
 				Text: strings.TrimSpace(rest), body: strings.TrimSpace(rest),
 			}
-			if ind == 0 {
+			if it.isRoot() {
 				threadLabel = ""
 			}
 			it.Thread = threadLabel
@@ -393,7 +410,7 @@ func monParse(content string) []*monItem {
 		if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" && indent > last.Indent {
 			cont := strings.TrimSpace(line)
 			last.body += "\n" + cont
-			if last.Indent == 0 && last.Text != "" && threadLabel == "" {
+			if last.isRoot() && last.Text != "" && threadLabel == "" {
 				if tm := monTitleRe.FindStringSubmatch(last.Text); tm != nil {
 					threadLabel = tm[1]
 					last.Thread = threadLabel
@@ -407,7 +424,7 @@ func monParse(content string) []*monItem {
 			}
 			continue
 		}
-		if rootIndent >= 0 && strings.TrimSpace(line) != "" && indent == 0 {
+		if rootIndent >= 0 && strings.TrimSpace(line) != "" && indent <= rootIndent {
 			flushThread()
 		}
 	}
@@ -421,7 +438,7 @@ func monParse(content string) []*monItem {
 	}
 	var negs []monNeg
 	for _, it := range items {
-		if it.Indent == 0 {
+		if it.isRoot() {
 			if it.Thread != "" {
 				curLabel = it.Thread
 			} else {
@@ -484,14 +501,14 @@ func monThreadScope(items []*monItem, sels []string, mine bool, as string) map[s
 		if in[k] {
 			continue
 		}
-		if it.Indent == 0 {
+		if it.isRoot() {
 			for _, sel := range sels {
 				if readMatch(it.Time, sel) || strings.EqualFold(it.Thread, sel) {
 					in[k] = true
 				}
 			}
 		}
-		if mine && as != "" && (it.Author == as || monMentions(it.Text, as) || (it.Indent == 0 && monMentions(it.Thread, as))) {
+		if mine && as != "" && (it.Author == as || monMentions(it.Text, as) || (it.isRoot() && monMentions(it.Thread, as))) {
 			in[k] = true
 		}
 	}
@@ -499,7 +516,7 @@ func monThreadScope(items []*monItem, sels []string, mine bool, as string) map[s
 }
 
 type monEvent struct {
-	Type      string   `json:"type"` // comment | toggle | seen | edit (a task-list box flipped)
+	Type      string   `json:"type"`           // comment | toggle | seen | edit (a task-list box flipped)
 	Line      int      `json:"line,omitempty"` // edit-events: the 1-based line, Text is the full line
 	File      string   `json:"file"`
 	Author    string   `json:"author"`
@@ -904,7 +921,7 @@ func runMonitor(args []string) {
 					fmt.Fprintf(os.Stderr, "remark monitor: %s changed while no monitor ran — replaying missed events\n", filepath.Base(f))
 					st.items = saved.Items
 					st.tasks = saved.Tasks // nil from an older build: ticks start counting now
-					st.hash = [32]byte{} // force the first tick to diff
+					st.hash = [32]byte{}   // force the first tick to diff
 				} else {
 					monSaveState(*as, f, fmt.Sprintf("%x", st.hash), st.items, st.tasks)
 				}

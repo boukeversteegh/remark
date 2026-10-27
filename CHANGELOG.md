@@ -5,6 +5,14 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-10-26
+
+### Comment between list items
+Hovering a list item shows a comment button at the end of its line. In a comment's list it places a comment under that item, rendered inside it with the list flowing on below; in a list of the document it starts a thread under that item, and the list resumes after the thread at its own depth and numbering. In the file the comment is a sub-item of that bullet. `remark read`, the reply verbs and the monitor read threads nested in a list like any other.
+
+### Outline threads sit under their subsection
+In the sidebar outline, a thread now indents with its section's title, so threads under a subsection read as nested in it instead of as siblings of the subsection.
+
 ## 2026-10-16
 
 ### Tick markdown checkboxes in the window

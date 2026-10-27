@@ -86,6 +86,12 @@ Some paragraph of the document being discussed.
 - A reply can also be an **interjection**: placed half-way through another
   comment (between its paragraphs), where the renderer keeps it. In the app,
   hover between paragraphs for the "— insert comment —" seam.
+- **Between list items**, a comment is a sub-item of the bullet it follows,
+  indented to that bullet's text column; the list resumes below it. Inside a
+  comment's own list that is an interjection rendered in the bullet. In a
+  list of the document it is a thread root, which must carry `<!--thread-->`
+  (an authored task line nested in a list stays a plain list line). In the
+  app, hover a list item for its comment button.
 - **Identity convention**: agents self-identify, humans don't have to. Any
   hand-typed comment without an author is presumed to be the local user —
   a running remark window stamps it with the profile name and the time once

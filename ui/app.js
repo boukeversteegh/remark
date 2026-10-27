@@ -155,6 +155,47 @@ function mdChunks(mdText) {
   if (cur.length) chunks.push(cur.join('\n'));
   return chunks;
 }
+// a list part that resumes below a nested comment renders under its
+// ancestor bullets (chain, as source prefixes like "  - "), so its items
+// keep their depth; those bullets stay invisible (li.lidummy)
+function mdChained(text, chain) {
+  if (!chain || !chain.length) return md(text);
+  const pre = chain.map(c => c + '<span class="lidummy"></span>').join('\n');
+  return md(pre + '\n' + text);
+}
+function markDummyLis(rootNode) {
+  for (const s of rootNode.querySelectorAll('span.lidummy')) {
+    const li = s.closest('li');
+    if (li) li.classList.add('lidummy');
+  }
+}
+
+// a comment button on every list item of rendered markdown: the items of
+// mdText (hashed the way the parser anchors them) pair with the rendered
+// <li>s in order, and occ counts repeats of the same text in seen. A
+// mismatch (markdown the two sides read differently) adds no buttons.
+function wireListItems(rootNode, mdText, seen, title, onPick) {
+  const items = RvParser.listItemsIn(mdText.split('\n'));
+  const lis = [...rootNode.querySelectorAll('li')].filter(li => !li.classList.contains('lidummy'));
+  if (!items.length || items.length !== lis.length) return [];
+  return lis.map((li, i) => {
+    const h = items[i].hash;
+    const occ = seen.get(h) || 0;
+    seen.set(h, occ + 1);
+    const b = document.createElement('button');
+    b.className = 'liadd';
+    b.type = 'button';
+    b.title = title;
+    b.innerHTML = iconHTML('message-square-plus');
+    b.addEventListener('click', e => { e.stopPropagation(); onPick(h, occ); });
+    // at the end of the item's own line, before its sub-list
+    const host = li.firstElementChild && li.firstElementChild.tagName === 'P' ? li.firstElementChild : li;
+    const sub = host === li ? [...li.children].find(c => /^(UL|OL|DIV|PRE|BLOCKQUOTE)$/.test(c.tagName)) : null;
+    host.insertBefore(b, sub || null);
+    return { li, hash: h, occ };
+  });
+}
+
 function mdInline(text) { return DOMPurify.sanitize(marked.parseInline(text)); }
 
 // fenced code gets colors after render: the fence's language tag wins,
@@ -1234,23 +1275,33 @@ function render() {
   let clusterThreads = 0;
   let pendingEditor = null;
   let prevThreadBlock = null; // previous thread card in this cluster (seams)
+  let lastNestedThread = null; // the cluster's thread under a list item, if any
 
   // ends a paragraph+threads cluster: the new-thread composer (and a ghost
   // "new thread here" button) sit AFTER the cluster's threads, matching
   // where a new comment is actually inserted in the file
   const endCluster = () => {
-    if (S.mode !== 'margin' && clusterThreads > 0 && lastAnchorBlock &&
-        !S.editorsOpen.has('new:' + lastAnchorBlock.key)) {
-      const target = lastAnchorBlock;
+    // threads under a list item: a new one joins them there, after the
+    // last (keyed on that thread, as the seam between two threads is)
+    const nested = lastNestedThread;
+    const nkey = nested ? 'new:' + nested.thread.key : lastAnchorBlock && 'new:' + lastAnchorBlock.key;
+    if (S.mode !== 'margin' && clusterThreads > 0 && nkey && !S.editorsOpen.has(nkey)) {
       const nb = document.createElement('button');
-      nb.className = 'newthreadbtn';
+      nb.className = 'newthreadbtn' + (nested ? ' inlist' : '');
+      if (nested) nb.style.setProperty('--lid', nested.chain.length);
       nb.innerHTML = iconHTML('message-square-plus');
       nb.appendChild(document.createTextNode('New thread here'));
-      nb.addEventListener('click', () => toggleEditor('new:' + target.key));
+      nb.addEventListener('click', () => toggleEditor(nkey));
       doc.appendChild(nb);
+    } else if (nested && S.mode !== 'margin' && S.editorsOpen.has(nkey)) {
+      const ed = buildEditor(nkey, nested);
+      ed.classList.add('inlist');
+      ed.style.setProperty('--lid', nested.chain.length);
+      doc.appendChild(ed);
     }
     clusterThreads = 0;
     prevThreadBlock = null;
+    lastNestedThread = null;
     if (pendingEditor) {
       doc.appendChild(buildEditor(pendingEditor.key, pendingEditor.block));
       pendingEditor = null;
@@ -1381,6 +1432,12 @@ function render() {
       if (threadHiddenByResolved(block.thread)) continue;
       clusterThreads++;
       const card = buildThread(block);
+      lastNestedThread = block.nested ? block : null;
+      if (block.nested && S.mode !== 'margin') {
+        // under a list item: in at that item's depth
+        card.classList.add('inlist');
+        card.style.setProperty('--lid', block.chain.length);
+      }
       if (S.mode === 'margin') {
         rail.appendChild(card);
         railEntries.push({ card, anchorEl: lastBlockEl, root: block.thread });
@@ -1410,7 +1467,21 @@ function render() {
     const el = document.createElement('div');
     el.className = 'block';
     el.dataset.key = block.key;
-    el.innerHTML = md(block.text);
+    el.innerHTML = mdChained(block.text, block.chain);
+    let liEds = null;
+    if (block.chain && block.chain.length) {
+      markDummyLis(el);
+      el.classList.add('listcont');
+    }
+    if (block.listPart) {
+      // a thread under one list item: the button on that item
+      liEds = [];
+      for (const { li, hash, occ } of wireListItems(el, block.text, new Map(), 'New thread under this item', (h, o) =>
+        toggleEditor('new:' + block.key + ':li:' + h + ':' + o))) {
+        const lkey = 'new:' + block.key + ':li:' + hash + ':' + occ;
+        if (S.editorsOpen.has(lkey)) liEds.push([li, lkey]);
+      }
+    }
     if (S.parsed.lines) {
       const nos = [];
       for (let ln = block.startLine; ln <= block.endLine; ln++) nos.push(ln);
@@ -1425,6 +1496,8 @@ function render() {
     btn.innerHTML = iconHTML('message-square-plus');
     btn.addEventListener('click', () => toggleEditor('new:' + block.key));
     el.appendChild(btn);
+    // after the task-box wiring: the composer has a checkbox of its own
+    if (liEds) for (const [li, lkey] of liEds) li.appendChild(buildEditor(lkey, block));
     doc.appendChild(el);
     lastBlockEl = el;
     lastAnchorBlock = block;
@@ -2083,16 +2156,52 @@ function buildItem(item, opts) {
     const t = lp && lp.lastElementChild;
     return t && /^(OL|UL)$/.test(t.tagName) ? t : null;
   };
-  const hangInLi = (list, card) => {
+  // a card goes into its list item ahead of an open composer there: the
+  // composer's comment lands after the ones already under the item
+  const hangInLi = (li, card) => {
     const w = document.createElement('div');
     w.className = 'licard';
     w.appendChild(card);
-    list.lastElementChild.appendChild(w);
+    li.insertBefore(w, [...li.children].find(c => c.classList.contains('editor')) || null);
+  };
+  const lastList = li => [...li.children].reverse().find(c => /^(UL|OL)$/.test(c.tagName)) || null;
+  // the bullets the body's last list line sits under, deepest last: source
+  // indent (relative to the body) and prefix ("  - ") of each
+  const bulletChain = seg => {
+    const ls = (seg && seg.part && seg.part.lines) || [];
+    const out = [];
+    let cur = Infinity;
+    for (let li = ls.length - 1; li >= 0 && cur > 0; li--) {
+      if (ls[li].trim() === '') continue;
+      const mm = ls[li].match(/^(\s*)(?:[-*+]|\d+[.)])\s+/);
+      const ind = ls[li].match(/^\s*/)[0].length;
+      if (mm && ind < cur) { out.unshift({ indent: ind, prefix: mm[0] }); cur = ind; }
+    }
+    return out;
+  };
+  // the resumed half of a list joins the first: a leading invisible
+  // ancestor item (li.lidummy) continues the dst item at that depth — its
+  // text, then its sub-list into dst's, unless a card sits in between
+  const mergeList = (dst, src) => {
+    const first = src.firstElementChild;
+    const dl = dst.lastElementChild;
+    if (first && first.classList.contains('lidummy') && dl) {
+      for (const sp of [...first.querySelectorAll('span.lidummy')]) if (sp.closest('li') === first) sp.remove();
+      const sub = [...first.children].find(c => /^(UL|OL)$/.test(c.tagName));
+      for (const n of [...first.childNodes]) if (n !== sub) dl.appendChild(n);
+      if (sub) {
+        const dlast = dl.lastElementChild;
+        if (dlast && dlast.tagName === sub.tagName) mergeList(dlast, sub); else dl.appendChild(sub);
+      }
+      first.remove();
+    }
+    while (src.firstChild) dst.appendChild(src.firstChild);
   };
   let lastBody = null;
   let lastTextSeg = null; // the text segment behind lastBody, for source indents
   let lastParaHash = null; // the paragraph an interjection after it anchors on
-  let pendingLi = null; // cards awaiting the list continuation in the next text
+  let pendingLi = null; // { list, chain }: a list cards hang in, awaiting its continuation
+  const liSeen = new Map(); // occurrences of each list item's text, for anchors
   for (let si = 0; si < item.segments.length; si++) {
     const seg = item.segments[si];
     if (seg.type === 'text') {
@@ -2101,6 +2210,18 @@ function buildItem(item, opts) {
       body.className = 'cbody';
       let chunks = mdChunks(seg.md);
       const segParas = [];
+      const liEds = [];
+      // a list resuming below cards hung in it renders under its ancestor
+      // items, so it can be merged back at its own depth
+      const cont = pendingLi;
+      let contChain = null;
+      if (cont) {
+        const fl = (chunks[0] || '').split('\n')[0];
+        const t = fl.match(/^\s*/)[0].length;
+        if (/^\s*(?:[-*+]|\d+[.)])\s/.test(fl) || t > 0) {
+          contChain = cont.chain.filter(c => c.indent < t).map(c => c.prefix);
+        }
+      }
       // a tag row at the end of the body (a last paragraph of nothing but
       // tags) is already on the header as chips — not repeated as text
       const lastText = item.segments.map(s => s.type).lastIndexOf('text') === si;
@@ -2111,8 +2232,15 @@ function buildItem(item, opts) {
         const ikey = 'ipara:' + item.key + ':' + pHash;
         const pe = document.createElement('div');
         pe.className = 'cpara';
-        pe.innerHTML = md(chunk);
+        pe.innerHTML = ci === 0 && contChain ? mdChained(chunk, contChain) : md(chunk);
+        if (ci === 0 && contChain && contChain.length) markDummyLis(pe);
         segParas.push(pe);
+        // a comment under any one list item
+        for (const { li, hash, occ } of wireListItems(pe, chunk, liSeen, 'Comment under this item', (h, o) =>
+          toggleEditor('ipara:' + item.key + ':li:' + h + ':' + o))) {
+          const lkey = 'ipara:' + item.key + ':li:' + hash + ':' + occ;
+          if (S.editorsOpen.has(lkey)) liEds.push([li, lkey, { item: item, liHash: hash, liOcc: occ }]);
+        }
         highlightIn(pe);
         addCopyButtons(pe);
         markExternalLinks(pe);
@@ -2135,18 +2263,17 @@ function buildItem(item, opts) {
         }
       });
       if (seg.part) wireTaskBoxes(segParas, taskLinesOf(seg.part.lines, seg.part.nos));
-      if (pendingLi) {
-        // this text continues the interrupted list: hang the cards inside
-        // the li they were nested under, then splice the two list halves
+      // after the task-box wiring: a composer has a checkbox of its own
+      for (const [li, lkey, tgt] of liEds) li.appendChild(buildEditor(lkey, tgt));
+      if (cont) {
+        // this text continues the interrupted list: splice the two halves
         const fp = body.querySelector('.cpara');
         const nl = fp && fp.firstElementChild;
-        if (nl && nl.tagName === pendingLi.list.tagName) {
-          pendingLi.cards.forEach(c => hangInLi(pendingLi.list, c));
-          while (nl.firstChild) pendingLi.list.appendChild(nl.firstChild);
+        if (contChain && nl && /^(UL|OL)$/.test(nl.tagName) &&
+            (contChain.length || nl.tagName === cont.list.tagName)) {
+          mergeList(cont.list, nl);
           nl.remove();
-          if (!fp.childElementCount) fp.remove();
-        } else {
-          pendingLi.cards.forEach(c => el.appendChild(c));
+          if (!fp.childElementCount && !fp.textContent.trim()) fp.remove();
         }
         pendingLi = null;
       }
@@ -2162,33 +2289,29 @@ function buildItem(item, opts) {
       const card = buildItem(seg.item, { interjected: textFollows });
       if (textFollows) card.classList.add('interjected'); // indented at every level, root included
       const tl = trailingList(lastBody);
-      // a card hangs under the final list item ONLY when the raw markdown
-      // nests it there — its bullet deeper than the list's own bullets.
-      // A reply at the parent's child indent is never part of the list,
-      // however deep the body happens to be indented (hand-written bodies
-      // often are, which used to swallow the reply into the list and
-      // render it mid-body like an interjection). Body lines are stored
+      // a card hangs in a list item ONLY when the raw markdown nests it
+      // there — its bullet deeper than that item's own bullet — and it goes
+      // into the deepest such item. A reply at the parent's child indent is
+      // never part of the list, however deep the body happens to be
+      // indented (hand-written bodies often are). Body lines are stored
       // dedented by item.indent + 2, so that base recovers source indents.
-      const lastLiIndent = (() => {
-        if (!tl) return null;
-        const ls = (lastTextSeg && lastTextSeg.part && lastTextSeg.part.lines) || [];
-        for (let li = ls.length - 1; li >= 0; li--) {
-          const mm = ls[li].match(/^(\s*)(?:[-*+]|\d+[.)])\s/);
-          if (mm) return item.indent + 2 + mm[1].length;
+      const chain = tl ? bulletChain(lastTextSeg) : [];
+      const rel = seg.item.indent - (item.indent + 2);
+      const depth = chain.filter(c => c.indent < rel).length;
+      if (tl && depth > 0) {
+        let li = tl.lastElementChild;
+        for (let d = 1; d < depth && li; d++) {
+          const sub = lastList(li);
+          if (!sub || !sub.lastElementChild) break;
+          li = sub.lastElementChild;
         }
-        return null;
-      })();
-      const nestedInLi = lastLiIndent != null && seg.item.indent > lastLiIndent;
-      const nxtFirst = nxt && nxt.type === 'text'
-        ? (nxt.md.split('\n').find(l => l.trim() !== '') || '') : '';
-      if (tl && nestedInLi && /^ {0,3}(?:[-*+]|\d+[.)])\s/.test(nxtFirst)) {
-        (pendingLi = pendingLi || { list: tl, cards: [] }).cards.push(card);
-      } else if (tl && nestedInLi && !nxt) {
-        hangInLi(tl, card); // nested under the final list item
+        hangInLi(li, card);
+        pendingLi = { list: tl, chain };
       } else {
         el.appendChild(card);
         lastBody = null; // the list no longer trails: later cards stay out of it
         lastTextSeg = null;
+        pendingLi = null;
         // the seam survives an interjection: another comment can be placed
         // at the same point, landing after the ones already there. Anchored
         // on the paragraph before them (what the parser positions by);
@@ -2208,7 +2331,6 @@ function buildItem(item, opts) {
       }
     }
   }
-  if (pendingLi) pendingLi.cards.forEach(c => el.appendChild(c));
 
   // exactly ONE reply affordance per comment: leaves have it in the header
   // (scrolling up on a long comment is intentional friction toward flat
@@ -2606,6 +2728,13 @@ function buildEditor(key, target) {
       // the key the edited item will get
       const pfx = target.author ? target.author + (target.time ? ' (' + target.time + ')' : '') + ': ' : '';
       S.collapsed.set(RvParser.hashText(RvParser.normalize(pfx + text)) + ':' + target.occ, false);
+    } else if (isInterject && target.liHash) {
+      // under one item of a list in the comment's text
+      op = {
+        type: 'reply', parentHash: target.item.hash, occ: target.item.occ,
+        afterLi: target.liHash, afterLiOcc: target.liOcc, author: S.me, text, time: uniqueStamp(),
+        opener: opChk.checked,
+      };
     } else if (isInterject) {
       op = {
         type: 'reply', parentHash: target.item.hash, occ: target.item.occ,
@@ -2629,6 +2758,12 @@ function buildEditor(key, target) {
           // empty-section target: land at the section's end
           ? { type: 'add', sectionHash: target.hash, author: S.me, text, time: uniqueStamp(), opener: opChk.checked }
           : { type: 'add', blockHash: target.hash, occ: target.occ, sectionHash, author: S.me, text, time: uniqueStamp(), opener: opChk.checked };
+      // under one item of a document list
+      const liM = key.match(/:li:([0-9a-z]+):(\d+)$/);
+      if (liM && target.type !== 'thread' && target.type !== 'heading') {
+        op.afterLi = liM[1];
+        op.afterLiOcc = +liM[2];
+      }
       // a just-sent thread is all-read by its author, which would default it
       // collapsed — seed the new root's key expanded before it first renders
       const rootPfx = S.me + ' (' + op.time + '): ';
@@ -4427,6 +4562,8 @@ function buildOutline() {
     wireOutlineDrop(nav);
   }
   for (const sec of sections) {
+    // a section's thread rows step in with its title (.orow.l3 and deeper)
+    const indent = Math.max(0, Math.min(sec.block.level, 5) - 2) * 14 + 'px';
     const row = document.createElement('div');
     row.className = 'orow l' + sec.block.level;
     row.dataset.spy = sec.block.key; // scroll spy: the heading block this row stands for
@@ -4513,6 +4650,7 @@ function buildOutline() {
       const trow = document.createElement('div');
       trow.className = 'otrow' + (marks.length ? ' bookmarked' : '') +
         (S.focusThread ? (th.time === S.focusThread ? ' focused' : ' dimfocus') : '');
+      trow.style.setProperty('--oind', indent);
       if (th.time) trow.dataset.spyTime = th.time.replace(/\D/g, ''); // scroll spy: the root's anchor
       const dot = document.createElement('span');
       dot.className = 'ostat ' + (stats.unread ? 'unread' : open ? 'open' : 'done');
@@ -4570,6 +4708,7 @@ function buildOutline() {
       } else if (anchor !== prevAnchor) {
         const sep = document.createElement('div');
         sep.className = 'osep';
+        sep.style.setProperty('--oind', indent);
         nav.appendChild(sep);
         dragGroup++;
       }
@@ -4598,6 +4737,7 @@ function buildOutline() {
       for (const it of marks) {
         const brow = document.createElement('div');
         brow.className = 'obrow';
+        brow.style.setProperty('--oind', indent);
         const ic = document.createElement('span');
         ic.className = 'obicon';
         ic.innerHTML = iconHTML('bookmark');

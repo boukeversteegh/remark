@@ -121,7 +121,7 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 				isItem = true
 			}
 			if !isItem {
-				if ind == 0 && rootIndent >= 0 {
+				if rootIndent >= 0 && ind <= rootIndent {
 					flush(i)
 				} else if rootIndent >= 0 && last != nil {
 					own(i, ind) // a plain list line in somebody's body
@@ -130,6 +130,7 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 			}
 		}
 		if isItem {
+			raw := text
 			text = strings.TrimSpace(monSeenRe.ReplaceAllString(text, ""))
 			if ind == 0 {
 				if !monIsRoot(text) {
@@ -138,8 +139,14 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 				}
 				flush(i)
 				rootIndent = 0
+			} else if (rootIndent < 0 || ind <= rootIndent) && monNestedRoot(ind, raw) {
+				flush(i)
+				rootIndent = ind // a thread under a document list item
 			} else if rootIndent < 0 {
 				continue // nested item outside any thread (task list)
+			} else if ind <= rootIndent {
+				flush(i) // an authored list line beside the thread, not in it
+				continue
 			}
 			closeLast(i)
 			author, ts, rest, _ := monParseAuthor(monMarkerRe.ReplaceAllString(text, ""))
@@ -163,10 +170,10 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 			cur = n
 			continue
 		}
-		if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" && indent > 0 {
+		if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" && indent > rootIndent {
 			own(i, indent)
 			// body line; a root's bold first body line names the thread
-			if cur == last && last.indent == 0 && last.title == "" {
+			if cur == last && last.parent == nil && last.title == "" {
 				if tm := monTitleRe.FindStringSubmatch(strings.TrimSpace(line)); tm != nil && last.text == "" {
 					last.title = tm[1]
 				} else if tm := monTitleRe.FindStringSubmatch(last.text); tm != nil {
@@ -175,7 +182,7 @@ func readParse(content string) (lines []string, roots []*readNode, all []*readNo
 			}
 			continue
 		}
-		if rootIndent >= 0 && strings.TrimSpace(line) != "" && indent == 0 {
+		if rootIndent >= 0 && strings.TrimSpace(line) != "" && indent <= rootIndent {
 			flush(i)
 		}
 	}

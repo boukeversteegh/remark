@@ -75,7 +75,7 @@ func runUnseen(args []string) {
 		fmt.Printf("%s — %d unseen\n", f, len(hits))
 		for _, it := range hits {
 			text := it.Text
-			if it.Thread != "" && it.Indent == 0 {
+			if it.Thread != "" && it.isRoot() {
 				text = it.Thread
 			}
 			if len(text) > 72 {

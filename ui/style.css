@@ -638,7 +638,7 @@ body.mobile #notices { bottom: 62px; left: 8px; right: 8px; max-width: none; }
    others dim, the focused one is marked */
 /* a thin rule between anchor groups: rows above and below it attach to
    different content; rows without a rule between them are siblings */
-.osep { height: 1px; background: var(--border-soft); margin: 4px 10px 4px 22px; }
+.osep { height: 1px; background: var(--border-soft); margin: 4px 10px 4px calc(22px + var(--oind, 0px)); }
 /* dragging a thread row: the insertion line hugs the nearest row edge (the
    two slots around a rule are distinct file positions) and the destination
    anchor group lights up so the drop cannot be ambiguous */
@@ -856,7 +856,7 @@ body.mobile #outlineDrag { display: none !important; }
   /* the dot sits in the section title's text column (8px pad + 20px slot
      + 7px gap); a hairline gap keeps adjacent highlight bands apart */
   position: relative; /* anchors the drop insertion line */
-  padding: 2px 8px 2px 35px; margin: 2px 0; border-radius: 7px; cursor: pointer;
+  padding: 2px 8px 2px calc(35px + var(--oind, 0px)); margin: 2px 0; border-radius: 7px; cursor: pointer;
   color: var(--muted); font-size: 12px; line-height: 1.5;
 }
 .orow { margin: 2px 0; }
@@ -965,6 +965,25 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.014em; font
   box-shadow: var(--shadow-card); z-index: 5;
 }
 .block:hover .addbtn { opacity: 1; }
+/* a comment under one list item: a small button at the end of the item's
+   line, on the innermost hovered item only */
+.liadd {
+  display: inline-flex; align-items: center; vertical-align: -2px;
+  margin-left: 6px; padding: 0 3px; border: 0; background: none;
+  color: var(--accent); cursor: pointer; opacity: 0; transition: opacity .12s;
+}
+.liadd svg { width: 14px; height: 14px; }
+li:hover:not(:has(li:hover)) > .liadd, li:hover:not(:has(li:hover)) > p > .liadd { opacity: .7; }
+.liadd:hover, .liadd:focus-visible { opacity: 1 !important; }
+li > .editor { margin: 6px 0 8px; }
+body.mobile .liadd { opacity: .45; }
+/* a list part resuming below a nested thread: its invisible ancestor
+   items only carry the depth */
+li.lidummy { list-style: none; }
+.block.listcont > ul:first-child, .block.listcont > ol:first-child { margin-top: 0; }
+/* a thread under a document list item sits at that item's text column */
+#doc .twrap.inlist, #doc .newthreadbtn.inlist, #doc .editor.inlist { margin-left: calc(var(--lid, 1) * 40px); }
+body.mobile #doc .twrap.inlist { margin-left: calc(var(--lid, 1) * 14px); }
 .addbtn:hover { color: var(--accent); border-color: var(--accent); }
 .block.anchor-hl { background: var(--accent-soft); border-radius: 8px; box-shadow: 0 0 0 8px var(--accent-soft); }
 
@@ -1376,7 +1395,7 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.014em; font
 .otrow .obicon svg, .obrow .obicon svg { width: 12px; height: 12px; fill: currentColor; }
 /* one line per bookmarked comment, nested under its thread row */
 .obrow {
-  display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 34px;
+  display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px calc(34px + var(--oind, 0px));
   font-size: 12px; color: var(--muted); cursor: pointer; border-radius: 6px;
 }
 .obrow:hover { background: var(--surface); color: var(--fg); }

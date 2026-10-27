@@ -487,6 +487,72 @@
     return out;
   }
 
+  // the list items among lines (fence-aware), each with its bullet indent,
+  // the column its text starts at, and a hash of that text — the anchor a
+  // comment between list items is placed by. nos maps each line to its
+  // file line (or -1). The window hashes the bullets of a rendered chunk
+  // the same way, so the two sides agree on which item is meant.
+  var BULLET_RE = /^(\s*)([-*+]|\d+[.)])(\s+)(.*)$/;
+  function listItemsIn(lines, nos) {
+    var out = [];
+    var inFence = false;
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (FENCE_RE.test(l)) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      var m = l.match(BULLET_RE);
+      if (!m) continue;
+      out.push({
+        no: nos ? nos[i] : i, indent: m[1].length,
+        col: m[1].length + m[2].length + m[3].length,
+        hash: hashText(normalize(m[4]))
+      });
+    }
+    return out;
+  }
+
+  // the n-th list item with this hash, occurrences counted in order
+  function pickListItem(list, hash, occ) {
+    var hits = list.filter(function (x) { return x.hash === hash; });
+    return hits[occ || 0] || null;
+  }
+
+  // the line after a list item's whole extent in the file: its wrapped
+  // text, its sub-items and whatever comments already sit under it — the
+  // point a new comment under that item lands at, after those
+  function listItemEnd(lines, li, limit) {
+    var lastNon = li.no;
+    for (var j = li.no + 1; j < lines.length && j <= limit; j++) {
+      if (isBlank(lines[j])) continue;
+      if (indentOf(lines[j]) <= li.indent) break;
+      lastNon = j;
+    }
+    return lastNon + 1;
+  }
+
+  // the bullets a list line sits under: the nearest preceding item at each
+  // shallower indent, back to the list's first line. A list part that
+  // resumes below a nested thread renders with these as invisible
+  // ancestors, so its items keep their depth.
+  function listChain(lines, from, start) {
+    var chain = [];
+    var cur = indentOf(lines[from]);
+    for (var j = from - 1; j >= start && cur > 0; j--) {
+      var m = lines[j].match(BULLET_RE);
+      if (!m || m[1].length >= cur) continue;
+      chain.unshift(m[1] + m[2] + m[3]);
+      cur = m[1].length;
+    }
+    return chain;
+  }
+
+  // a thread root nested under an item of an ordinary document list: only
+  // the explicit marker counts, so authored task logs stay plain lists
+  function isNestedRoot(line) {
+    var m = matchItemForm(line);
+    return !!m && m.indent > 0 && MARKER_RE.test(m.text) && isCommentText(m.text);
+  }
+
   function subtreeEnd(item) {
     var end = item.endLine;
     item.children.forEach(function (c) { end = Math.max(end, subtreeEnd(c)); });
@@ -554,9 +620,22 @@
       }
 
       // ordinary list (incl. non-thread task lists): consume the whole list
+      // A thread nested under one of its items splits it: the list part
+      // before, the thread, the part after — each part after the first
+      // carries the bullets it sits under (chain), so it renders at depth.
       if (LIST_RE.test(line)) {
+        var listStart = i;
+        var segStart = i;
         var k2 = i;
         var last = i;
+        var consumed = i;
+        var pushPart = function (s, e) {
+          while (s <= e && isBlank(lines[s])) s++;
+          if (e < s) return;
+          pushBlock('prose', s, e, s > listStart
+            ? { listPart: true, chain: listChain(lines, s, listStart) }
+            : { listPart: true });
+        };
         while (k2 < n) {
           if (isBlank(lines[k2])) {
             // continue the list only if the next non-blank line is indented
@@ -570,11 +649,24 @@
             if (LIST_RE.test(lines[p]) && !(pim && isThreadRootText(pim.text))) { k2 = p; continue; }
             break;
           }
+          if (k2 > listStart && isNestedRoot(lines[k2])) {
+            pushPart(segStart, last);
+            var nt = parseItemTree(lines, k2);
+            pushBlock('thread', k2, nt.end, {
+              thread: nt.item, nested: true, chain: listChain(lines, k2, listStart)
+            });
+            k2 = nt.end + 1;
+            segStart = k2;
+            last = nt.end;
+            consumed = nt.end;
+            continue;
+          }
           last = k2;
+          consumed = k2;
           k2++;
         }
-        pushBlock('prose', i, last);
-        i = last + 1;
+        pushPart(segStart, last);
+        i = consumed + 1;
         continue;
       }
 
@@ -726,9 +818,25 @@
         var parent = findByHash(doc.items, op.parentHash, op.occ);
         if (!parent) { r.reason = 'the comment being replied to is gone from the file'; results.push(r); continue; }
         var insertAt = subtreeEnd(parent) + 1;
-        // interjection: anchor the reply right after a specific paragraph
-        // INSIDE the parent comment instead of after its whole subtree
-        if (op.afterPara) {
+        var replyIndent = parent.indent + 2;
+        if (op.afterLi) {
+          // under one item of a list in the parent's text: nested at that
+          // item's text column, after its sub-items and the comments
+          // already under it
+          var own = [], ownNos = [];
+          parent.parts.forEach(function (pt) {
+            if (pt.child) return;
+            pt.nos.forEach(function (no) {
+              if (no > parent.startLine) { own.push(lines[no]); ownNos.push(no); }
+            });
+          });
+          var oli = pickListItem(listItemsIn(own, ownNos), op.afterLi, op.afterLiOcc);
+          if (!oli) { r.reason = 'the list item this comment was placed under is gone from the comment'; results.push(r); continue; }
+          insertAt = listItemEnd(lines, oli, subtreeEnd(parent));
+          replyIndent = oli.col;
+        } else if (op.afterPara) {
+          // interjection: anchor the reply right after a specific paragraph
+          // INSIDE the parent comment instead of after its whole subtree
           var paras = itemParagraphs(parent).filter(function (p) { return p.hash === op.afterPara; });
           var target = paras[op.afterParaOcc || 0] || paras[0];
           if (target && target.lastNo >= 0) {
@@ -747,7 +855,9 @@
             }
           }
         }
-        var newLines = [''].concat(commentLines(parent.indent + 2, false, op.author, op.text, op.time, false, !!op.opener));
+        var newLines = [''].concat(commentLines(replyIndent, false, op.author, op.text, op.time, false, !!op.opener));
+        // the list resumes right under it: a blank line keeps the two apart
+        if (op.afterLi && insertAt < lines.length && !isBlank(lines[insertAt])) newLines.push('');
         Array.prototype.splice.apply(lines, [insertAt, 0].concat(newLines));
         text = lines.join('\n');
         r.ok = true;
@@ -807,22 +917,37 @@
       } else if (op.type === 'add') {
         var insertLine = -1;
         var anchor = null;
+        var addIndent = 0; // a thread under a list item sits at its text column
         if (op.afterThreadHash) {
           // insert directly after a specific thread (the between-threads
           // seam). Anchored by the thread's ROOT ITEM hash — stable across
           // replies and seen-changes, unlike the block hash which covers
-          // the whole subtree.
+          // the whole subtree. A sibling of a thread nested in a list
+          // nests there too, or it would cut the list in two.
           var tri = findByHash(doc.items, op.afterThreadHash, op.occ || 0);
-          if (tri && !tri.parent) insertLine = subtreeEnd(tri) + 1;
+          if (tri && !tri.parent) {
+            insertLine = subtreeEnd(tri) + 1;
+            addIndent = tri.indent;
+          }
         }
         if (insertLine < 0 && op.blockHash) {
           anchor = findByHash(doc.blocks.filter(function (b) { return b.type !== 'thread'; }), op.blockHash, op.occ);
         }
-        if (anchor) {
+        if (anchor && op.afterLi) {
+          // under one item of a document list
+          var bnos = [];
+          for (var bl = anchor.startLine; bl <= anchor.endLine; bl++) bnos.push(bl);
+          var dli = pickListItem(listItemsIn(lines.slice(anchor.startLine, anchor.endLine + 1), bnos), op.afterLi, op.afterLiOcc);
+          if (!dli) { r.reason = 'the list item this thread was placed under is gone from the file'; results.push(r); continue; }
+          insertLine = listItemEnd(lines, dli, lines.length);
+          addIndent = dli.col;
+        } else if (anchor) {
           // insert after the anchor block and any thread cluster already
-          // attached to it
+          // attached to it — for a list, after the whole list, whatever
+          // threads are nested in it
           var bi = doc.blocks.indexOf(anchor);
-          while (bi + 1 < doc.blocks.length && doc.blocks[bi + 1].type === 'thread') bi++;
+          while (bi + 1 < doc.blocks.length &&
+                 (doc.blocks[bi + 1].type === 'thread' || doc.blocks[bi + 1].chain)) bi++;
           insertLine = doc.blocks[bi].endLine + 1;
         } else if (insertLine < 0 && op.sectionHash) {
           var sec = findByHash(doc.blocks.filter(function (b) { return b.type === 'heading'; }), op.sectionHash, 0);
@@ -841,8 +966,9 @@
           while (insertLine > 0 && isBlank(lines[insertLine - 1])) insertLine--;
         }
         if (insertLine < 0) { r.reason = 'the paragraph this comment was attached to is gone from the file'; results.push(r); continue; }
-        var nl = [''].concat(commentLines(0, false, op.author, op.text, op.time, true, op.opener !== false));
+        var nl = [''].concat(commentLines(addIndent, false, op.author, op.text, op.time, true, op.opener !== false));
         if (op.extra) nl[1] += ' ' + op.extra; // e.g. a DM's <!--to:sid--> address, first line only
+        if (addIndent && insertLine < lines.length && !isBlank(lines[insertLine])) nl.push('');
         Array.prototype.splice.apply(lines, [insertLine, 0].concat(nl));
         text = lines.join('\n');
         r.ok = true;
@@ -858,7 +984,13 @@
         if (!ref || ref.parent) { r.reason = 'the drop target is gone from the file'; results.push(r); continue; }
         if (mit === ref) { r.ok = true; results.push(r); continue; }
         var ms = mit.startLine, me = subtreeEnd(mit);
-        var block = lines.slice(ms, me + 1);
+        // the thread takes the indent of the one it lands beside: into or
+        // out of a list, or from one list item's depth to another's
+        var shift = ref.indent - mit.indent;
+        var block = lines.slice(ms, me + 1).map(function (l) {
+          if (isBlank(l) || !shift) return l;
+          return shift > 0 ? new Array(shift + 1).join(' ') + l : l.slice(Math.min(-shift, indentOf(l)));
+        });
         // swallow the blank line that separated it, as delete does
         var rs = ms;
         if (rs > 0 && isBlank(lines[rs - 1]) && (me + 1 >= lines.length || isBlank(lines[me + 1]))) rs--;
@@ -904,6 +1036,7 @@
     occurrenceOf: occurrenceOf,
     subtreeEnd: subtreeEnd,
     itemParagraphs: itemParagraphs,
+    listItemsIn: listItemsIn,
     extractTags: extractTags,
     extractNegTags: extractNegTags,
     extractEmoji: extractEmoji,
