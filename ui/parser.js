@@ -754,6 +754,22 @@
   //
   // Returns { text, results: [{op, ok, reason?}] }. Ops are applied one at a
   // time against a re-parse, so line numbers stay valid.
+  function freeStamp(items, time) {
+    var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(time);
+    if (!m) return time;
+    var taken = {};
+    items.forEach(function (it) { if (it.time) taken[it.time] = true; });
+    var d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    var t = time;
+    while (taken[t]) {
+      d = new Date(d.getTime() + 1000);
+      t = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+        ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+    return t;
+  }
+
   function applyOps(text, ops) {
     var results = [];
     for (var i = 0; i < ops.length; i++) {
@@ -761,6 +777,13 @@
       var doc = parse(text);
       var lines = doc.lines;
       var r = { op: op, ok: false };
+
+      // a stamp is the comment's identity: the window picked it against its
+      // own, possibly stale copy, and a remark reply may have taken that second
+      // since — move on to the next free second of the text being written
+      if (op.time && (op.type === 'stamp' || op.type === 'reply' || op.type === 'add')) {
+        op.time = freeStamp(doc.items, op.time);
+      }
 
       if (op.type === 'stamp') {
         // normalize a hand-typed comment: add missing author and/or timestamp

@@ -7,6 +7,12 @@ eye; nothing depends on them.
 
 ## 2026-10-30
 
+### A restarted monitor skips what was read
+A monitor starting up no longer replays a comment its identity already marked read just because a later unread comment by the same author opens with the same words (say "ja").
+
+### Comments in the same second get their own stamp
+A comment written in the window, or a "(now)" placeholder the window stamps, moves on to the next free second when `remark reply` or another writer took that second in the meantime, so `remark seen` and `remark reply` never find two comments with one stamp.
+
 ### Alike comments no longer repeat read-events
 Two comments by one author that open with the same line (say "Gedaan:") are each compared with themselves. A monitor no longer reports "read by" on every write to the file when only one of them was read, and a new comment opening the same way as an older one is reported instead of passing silently.
 

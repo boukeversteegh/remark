@@ -601,13 +601,16 @@ func monBacklogBaseline(items []*monItem, as string) ([]*monItem, int) {
 		skipped = len(unread) - monBacklogCap
 		unread = unread[len(unread)-monBacklogCap:] // the newest ones
 	}
-	drop := map[string]bool{}
+	// the comments themselves, not their keys: a read "ja" shares its key
+	// with every later "ja" by the same author, and dropping by key replayed
+	// the read one on each start
+	drop := map[*monItem]bool{}
 	for _, it := range unread {
-		drop[it.Key] = true
+		drop[it] = true
 	}
 	var base []*monItem
 	for _, it := range items {
-		if !drop[it.Key] {
+		if !drop[it] {
 			base = append(base, it)
 		}
 	}
