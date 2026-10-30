@@ -5,6 +5,19 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-10-29
+
+### Monitor lines name the comment's stamp
+Every plain `remark monitor` event line now carries the comment's stamp after the author, as in `Bouke (2026-10-29 15:34:18): text`, so `remark seen` and `remark reply` can take it straight from the line instead of looking it up.
+
+## 2026-10-27
+
+### Copying a comment leaves the seams out
+Selecting a comment's text and copying it no longer brings the "— insert comment —" labels along from between its paragraphs; the labels still show on hover.
+
+### Code-only comments reach the monitor
+A comment that is nothing but a code block now arrives at a monitor with its code as its text instead of empty, and a second such comment by the same author is reported too instead of being taken for the first.
+
 ## 2026-10-26
 
 ### Comment between list items

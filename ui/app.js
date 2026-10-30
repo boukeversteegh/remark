@@ -1451,7 +1451,7 @@ function render() {
           const tgap = document.createElement('div');
           tgap.className = 'igap tgap';
           tgap.title = 'Insert a thread between these two';
-          tgap.innerHTML = '<span class="iglabel">— insert thread —</span>';
+          tgap.innerHTML = '<span class="iglabel" data-label="— insert thread —"></span>';
           tgap.addEventListener('click', () => toggleEditor(nkey));
           doc.appendChild(tgap);
           if (S.editorsOpen.has(nkey)) {
@@ -2254,7 +2254,7 @@ function buildItem(item, opts) {
           const gap = document.createElement('div');
           gap.className = 'igap';
           gap.title = 'Insert a comment between these paragraphs';
-          gap.innerHTML = '<span class="iglabel">— insert comment —</span>';
+          gap.innerHTML = '<span class="iglabel" data-label="— insert comment —"></span>';
           gap.addEventListener('click', () => toggleEditor(ikey));
           body.appendChild(gap);
         }
@@ -2321,7 +2321,7 @@ function buildItem(item, opts) {
           const gap = document.createElement('div');
           gap.className = 'igap iafter';
           gap.title = 'Insert another comment here';
-          gap.innerHTML = '<span class="iglabel">— insert comment —</span>';
+          gap.innerHTML = '<span class="iglabel" data-label="— insert comment —"></span>';
           gap.addEventListener('click', () => toggleEditor(akey));
           el.appendChild(gap);
           if (S.editorsOpen.has(akey)) {

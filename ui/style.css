@@ -1427,6 +1427,10 @@ body.mobile #doc .twrap.inlist { margin-left: calc(var(--lid, 1) * 14px); }
   padding: 0 8px; opacity: 0; transition: opacity .12s; white-space: nowrap;
 }
 .igap:hover .iglabel { opacity: 1; }
+/* the label is generated content, so a selection across a seam never
+   copies it along with the comment text; the controls stay out of it too */
+.igap .iglabel::after { content: attr(data-label); }
+.igap, .liadd, .addbtn { user-select: none; }
 /* seam between thread cards: same affordance, spans the column width and
    eats a little of the cards' vertical margins */
 .tgap { height: 16px; margin: -12px 44px -12px 0; z-index: 5; }

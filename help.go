@@ -196,9 +196,10 @@ only on exit, it is the wrong one. Symptom either way is "watching N
 file(s)" followed by silence.
 
 Each plain event line is:
-  <mark> <file> | <section> › <thread> | <author>: <text>
+  <mark> <file> | <section> › <thread> | <author> (<stamp>): <text>
 with <mark>: 💬 comment, ☑/☐ toggle, 👁 read marker, 🏷 tags changed,
-✎ a task-list box ("- [ ] item") ticked or unticked.
+✎ a task-list box ("- [ ] item") ticked or unticked. <stamp> is the
+comment's id: pass it to remark seen and remark reply.
 
 -json emits one NDJSON object per event: type ("comment"|"toggle"|
 "seen"|"stamped"|"tag"|"edit"|"self"), file, author, text, time, checked,

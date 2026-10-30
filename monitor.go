@@ -49,6 +49,9 @@ type monItem struct {
 	Reactions []string `json:"reactions,omitempty"` // emoji given by bare replies, in first-seen order
 	Bare      bool     `json:"bare,omitempty"`      // a reply that is nothing but tags: tags its parent, not a comment
 	body      string   // the full own text, for the tag scan (Text is capped)
+	// shunted: the first line ends at "Author (ts):" and the text starts
+	// below it (a code block, a list); keyed by that text instead
+	shunted bool
 }
 
 // monListFlag collects a repeatable, comma-separable string flag.
@@ -318,11 +321,20 @@ func monParse(content string) []*monItem {
 	flushThread := func() { rootIndent = -1; threadLabel = ""; last = nil }
 
 	for _, line := range lines {
-		if monFenceRe.MatchString(line) {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
+		if fence := monFenceRe.MatchString(line); fence || inFence {
+			if fence {
+				inFence = !inFence
+			}
+			// fenced code in a comment's body is part of its text: a comment
+			// that is only a code block must not read as empty
+			if rootIndent >= 0 && last != nil && strings.TrimSpace(line) != "" &&
+				len(line)-len(strings.TrimLeft(line, " ")) > last.Indent {
+				cont := strings.TrimSpace(line)
+				last.body += "\n" + cont
+				if len(last.Text) < 400 {
+					last.Text = strings.TrimSpace(last.Text + " " + cont)
+				}
+			}
 			continue
 		}
 		if m := monHeadRe.FindStringSubmatch(line); m != nil {
@@ -396,6 +408,7 @@ func monParse(content string) []*monItem {
 				SeenBy: seenBy, To: to,
 				Section: section, Indent: ind, Nest: rootIndent,
 				Text: strings.TrimSpace(rest), body: strings.TrimSpace(rest),
+				shunted: strings.TrimSpace(rest) == "",
 			}
 			if it.isRoot() {
 				threadLabel = ""
@@ -449,6 +462,11 @@ func monParse(content string) []*monItem {
 		}
 		it.Thread = curLabel
 		it.Root = curRoot
+		if it.shunted {
+			// "Author|" alone would be one key for all such comments by an
+			// author, and every one after the first would never be reported
+			it.Key = monNormalize(it.Author + "|" + it.Text)
+		}
 		for len(stack) > 0 && stack[len(stack)-1].Indent >= it.Indent {
 			stack = stack[:len(stack)-1]
 		}
@@ -609,7 +627,7 @@ func monGuidance(file, stamp, as string) string {
 	f := filepath.ToSlash(file)
 	return fmt.Sprintf(`Mark this read BEFORE you answer it: remark seen "%s" "%s" -as "%s" — `+
 		"on receipt, so a long reply never leaves the comment looking unread. "+
-		`Then answer it by its own id, the "time" of this event: remark reply "%s" "%s" -as "%s" — `+
+		`Then answer it by its own id, the stamp of this event: remark reply "%s" "%s" -as "%s" — `+
 		"that lands at the comment's own level, which is where a conversation continues; "+
 		"add -subthread only for an aside, an off-topic point, or an answer to an older buried comment. "+
 		"Said once: it holds for every comment after this one.",
@@ -1132,7 +1150,13 @@ func runMonitor(args []string) {
 					if ev.Thread != "" {
 						ctx += " › " + ev.Thread
 					}
-					outCh <- fmt.Sprintf("%s %s | %s | %s: %s%s", mark, ev.File, ctx, ev.Author, oneLine(ev.Text), suffix)
+					// the stamp rides every line: it is the id remark seen and
+					// remark reply take, so no comment needs a lookup to answer
+					who := ev.Author
+					if ev.Time != "" && ev.Time != "now" {
+						who += " (" + ev.Time + ")"
+					}
+					outCh <- fmt.Sprintf("%s %s | %s | %s: %s%s", mark, ev.File, ctx, who, oneLine(ev.Text), suffix)
 					if ev.Guidance != "" {
 						outCh <- "↳ " + ev.Guidance
 					}
