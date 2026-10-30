@@ -5,6 +5,11 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-10-30
+
+### Alike comments no longer repeat read-events
+Two comments by one author that open with the same line (say "Gedaan:") are each compared with themselves. A monitor no longer reports "read by" on every write to the file when only one of them was read, and a new comment opening the same way as an older one is reported instead of passing silently.
+
 ## 2026-10-29
 
 ### Monitor lines name the comment's stamp

@@ -635,15 +635,32 @@ func monGuidance(file, stamp, as string) string {
 }
 
 func monDiff(file string, oldItems, newItems []*monItem) []monEvent {
+	// matched on key AND stamp: the key is author plus first line, and two
+	// comments opening alike ("Gedaan:") would share it, so the last one
+	// would stand in for both and a state difference between them (one read,
+	// one not) would be reported again on every write to the file
+	ident := func(it *monItem) string { return it.Key + "|" + it.Time }
 	old := map[string]*monItem{}
 	for _, it := range oldItems {
-		old[it.Key] = it
+		old[ident(it)] = it
+	}
+	lookup := func(it *monItem) (*monItem, bool) {
+		if p, ok := old[ident(it)]; ok {
+			return p, true
+		}
+		// a "(now)" placeholder that got its real stamp is the same comment
+		if it.Time != "now" {
+			if p, ok := old[it.Key+"|now"]; ok {
+				return p, true
+			}
+		}
+		return nil, false
 	}
 	// new bare-tag replies, by the parent they tag: the ACTOR of a tag-event
 	// is the tagger, so an agent's own tags never wake it
 	taggers := map[string][]*monItem{}
 	for _, it := range newItems {
-		if it.Bare && old[it.Key] == nil {
+		if _, seen := lookup(it); it.Bare && !seen {
 			taggers[it.Parent] = append(taggers[it.Parent], it)
 		}
 	}
@@ -659,7 +676,7 @@ func monDiff(file string, oldItems, newItems []*monItem) []monEvent {
 		if it.Bare {
 			continue // never a comment; it surfaces as a tag-event on its parent
 		}
-		prev, existed := old[it.Key]
+		prev, existed := lookup(it)
 		if !existed {
 			// a tick in the comment's own task list changes its key but is not
 			// a new comment: the task diff reports it as an edit of that line
