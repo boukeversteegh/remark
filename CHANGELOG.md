@@ -5,6 +5,16 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-11-03
+
+### Mermaid diagrams
+A fenced code block tagged `mermaid` is drawn as a diagram, in the document and in comments, in the light or dark theme the window follows. Hovering a diagram shows a "source" button that brings its code back; a diagram that does not parse shows its code with the error.
+
+## 2026-11-02
+
+### Windows opened by an agent show their page
+A window started from an agent's shell no longer opens as an empty dark rectangle without a title bar or buttons. Such shells start commands with a hidden-window request, which left the page inside the window hidden; the window now shows its page explicitly when it appears.
+
 ## 2026-10-30
 
 ### A restarted monitor skips what was read

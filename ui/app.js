@@ -202,9 +202,87 @@ function mdInline(text) { return DOMPurify.sanitize(marked.parseInline(text)); }
 // detection is the fallback; sanitized HTML goes in, hljs spans come out
 if (window.hljs) hljs.configure({ ignoreUnescapedHTML: true });
 function highlightIn(rootNode) {
+  renderMermaidIn(rootNode);
   if (!window.hljs) return;
   for (const c of rootNode.querySelectorAll('pre code')) {
+    if (c.classList.contains('language-mermaid')) continue; // drawn, not colored
     try { hljs.highlightElement(c); } catch (e) { /* an odd block stays plain */ }
+  }
+}
+
+// ```mermaid fences are drawn as diagrams. The library is big, so it loads
+// with the first diagram only; drawings are cached by theme and source, so
+// the re-render after every file change shows them at once, without a flash
+// of code. The fence stays in the page, hidden, behind a source toggle; a
+// diagram that fails to parse shows its code with the error under it.
+const mermaidCache = new Map();
+let mermaidLoad = null;
+let mermaidSeq = 0;
+function loadMermaid() {
+  if (!mermaidLoad) {
+    mermaidLoad = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = '/vendor/mermaid.min.js';
+      s.onload = () => resolve(window.mermaid);
+      s.onerror = () => { mermaidLoad = null; reject(new Error('the diagram library did not load')); };
+      document.head.appendChild(s);
+    });
+  }
+  return mermaidLoad;
+}
+function renderMermaidIn(rootNode) {
+  for (const code of rootNode.querySelectorAll('pre > code.language-mermaid')) {
+    const pre = code.parentElement;
+    if (pre.classList.contains('mermaid-src')) continue;
+    const src = code.textContent;
+    const key = (darkTheme.matches ? 'd:' : 'l:') + src;
+    const fig = document.createElement('div');
+    fig.className = 'mermaid-diagram';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'mermaid-toggle';
+    toggle.textContent = 'source';
+    toggle.title = 'Show the diagram\'s source';
+    toggle.addEventListener('click', e => {
+      e.stopPropagation();
+      const showSrc = !pre.classList.contains('shown');
+      pre.classList.toggle('shown', showSrc);
+      toggle.textContent = showSrc ? 'diagram' : 'source';
+      toggle.title = showSrc ? 'Show the diagram' : 'Show the diagram\'s source';
+    });
+    const draw = document.createElement('div');
+    draw.className = 'mermaid-svg';
+    fig.append(toggle, draw);
+    pre.classList.add('mermaid-src');
+    pre.before(fig);
+    const fail = err => {
+      fig.classList.add('failed');
+      pre.classList.add('shown');
+      toggle.remove();
+      draw.textContent = 'diagram error: ' + String(err && err.message || err).split('\n')[0];
+    };
+    const cached = mermaidCache.get(key);
+    if (cached) { draw.innerHTML = cached; continue; }
+    fig.classList.add('pending');
+    loadMermaid()
+      .then(m => {
+        // the theme follows the system's, which can change between drawings
+        // no error bomb: a failed render would leave mermaid's own error
+        // graphic in the page body; the failure shows in place instead
+        m.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+          theme: darkTheme.matches ? 'dark' : 'default' });
+        const id = 'mmd' + (++mermaidSeq);
+        return m.render(id, src).finally(() => {
+          const left = document.getElementById('d' + id);
+          if (left) left.remove();
+        });
+      })
+      .then(({ svg }) => {
+        mermaidCache.set(key, svg);
+        fig.classList.remove('pending');
+        draw.innerHTML = svg;
+      })
+      .catch(err => { fig.classList.remove('pending'); fail(err); });
   }
 }
 
