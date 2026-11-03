@@ -364,22 +364,46 @@ func themeBGR() uintptr {
 // theme color instead of its default white, so resizing never flashes.
 // The library keeps its Chromium unexported, so this reaches through the
 // field reflectively; any failure just means the default white stays.
-func setWebViewBackground(w webview2.WebView) {
-	defer func() { recover() }()
+// webViewController digs the WebView2 controller out of the library, which
+// does not expose it.
+func webViewController(w webview2.WebView) (ctl *edge.ICoreWebView2Controller) {
+	defer func() {
+		if recover() != nil {
+			ctl = nil
+		}
+	}()
 	rv := reflect.ValueOf(w)
 	if rv.Kind() != reflect.Ptr || rv.IsNil() {
-		return
+		return nil
 	}
 	f := rv.Elem().FieldByName("browser")
 	if !f.IsValid() {
-		return
+		return nil
 	}
 	f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
 	chrom, ok := f.Interface().(*edge.Chromium)
 	if !ok || chrom == nil {
-		return
+		return nil
 	}
-	ctl := chrom.GetController()
+	return chrom.GetController()
+}
+
+// showWebView makes the page visible inside its window. A process launched
+// with a hidden-window request (STARTF_USESHOWWINDOW + SW_HIDE, which is how
+// agent shells start commands) has its webview born hidden: the window itself
+// is shown by the reveal, but the page stays an empty dark rectangle with no
+// title bar. Toggling the controller's visibility shows it either way.
+func showWebView(w webview2.WebView) {
+	defer func() { recover() }()
+	if ctl := webViewController(w); ctl != nil {
+		ctl.PutIsVisible(false)
+		ctl.PutIsVisible(true)
+	}
+}
+
+func setWebViewBackground(w webview2.WebView) {
+	defer func() { recover() }()
+	ctl := webViewController(w)
 	if ctl == nil {
 		return
 	}
@@ -535,6 +559,7 @@ func runWindow(url, title string) bool {
 			// Destroying it first hands foreground to some OTHER process,
 			// and then this call is denied — the app stays buried.
 			pSetForegroundWindow.Call(hwnd)
+			showWebView(w)
 			splashGone()
 		})
 		// user-driven minimize/maximize should animate normally again
