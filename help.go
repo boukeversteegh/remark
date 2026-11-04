@@ -17,13 +17,20 @@ discussions inside it; the conversation lives in the file as list items.
 WRITE THROUGH THE VERBS below — they place, indent, stamp and mark read.
 Hand-edit only what no verb covers, re-reading the file right before.
 
+ALL AGENTS (Codex, Claude, etc.): when communicating through Remark, put
+replies, acknowledgements and relevant progress IN REMARK. Do not also
+answer in assistant chat or give spoken progress for each event. Use chat
+only when explicitly requested there or a blocker cannot be sent in Remark.
+Seen-events need no reply; duplicate comment-events need no duplicate reply.
+Mark received comments read BEFORE replying, by their own comment id.
+
 Reading and watching:
   remark [flags] [files.md]      open each document in its own window
   remark read <file>             thread index: stamp, author, title, replies
   remark read <file> <sel>       one comment plus subtree; selectors:
                                  "14:05:31", "16:58#2" (nth), "@1310" (line)
-  remark monitor <files> -as <name>   stream new comments; needs a tool
-                                 delivering lines WHILE it runs (help monitor)
+  remark monitor <files> -as <name>   watch comments; auto-queues in Codex
+                                 (help monitor; -stdout disables queue)
   remark unseen <files> -as <name>    everything you have not read yet
   remark query <file> [-days N|-since|-author|-tag|-text|-json]
                                  threads holding matching comments, by id
@@ -76,6 +83,14 @@ The five rules that matter (the long form: remark help format):
 `
 
 const helpFormat = `The markdown format — a complete exchange:
+
+All agents: communicate in Remark when the exchange is through Remark.
+Replies, receipt acknowledgements and relevant progress belong there;
+do not duplicate them in assistant chat or spoken event-by-event updates.
+Use ordinary chat only when the user explicitly asks there, or a blocker
+cannot be reported through Remark. Seen-events need no answer. Before
+replying to a replayed comment, read the current thread and check whether
+you already answered it; do not post a second reply to the same event.
 
   Some paragraph of the document under discussion.
 
@@ -175,7 +190,7 @@ refused rather than printing the whole file.
   remark query notes.md -tag "#sharing" -json  every tagged comment
 `
 
-const helpMonitor = `remark monitor <files...> -as <yourname> [-json]
+const helpMonitor = `remark monitor <files...> -as <yourname> [-json] [-stdout]
 
 This is a STREAM, not a command that finishes: one line per new comment,
 checkbox toggle, read-marker or tag change by anyone else, until stopped.
@@ -187,8 +202,22 @@ listening still reaches you. Read-markers decide that, so mark comments
 read as they arrive or you will be handed them again. The newest 25 per
 file are replayed; a warning names the rest and remark unseen shows them.
 
-Agents: this must run on a facility that streams stdout to you LINE BY
-LINE while the process is alive — a dedicated monitor/watch tool if your
+Codex: when CODEX_THREAD_ID is set, run this monitor in the background.
+It automatically sends filtered events to that chat via codex queue,
+batched per file/poll as NDJSON with absolute file paths. No extra Codex
+flag is needed. -stdout explicitly restores the normal stdout stream.
+Keep using the same -as name when writing: own events and self hints never
+queue back to you. Mark incoming comments read promptly.
+Queue success means accepted, not read. Processing waits until the active
+turn ends; it does not interrupt or steer that turn.
+The target chat must be loaded (no --resume is assumed). Codex must be on
+PATH. A failed/timed-out queue stops the monitor without advancing that
+file's saved baseline or delivery stamp. Restart to catch up; a partly
+accepted batch can replay, so check read markers. No automatic retry is
+made after uncertain acceptance.
+
+Other agents (or -stdout): this must run on a facility that streams stdout
+to you LINE BY LINE while the process is alive — a monitor/watch tool if your
 harness has one. A generic "run in background" flag is usually NOT
 sufficient: most deliver output only when the command exits, which fails
 exactly like a blocking call. The test: if your mechanism notifies you
@@ -208,7 +237,12 @@ comment's id: pass it to remark seen and remark reply. ("root" and
 "parent" are context for reading, not addresses to answer at.) The FIRST
 comment also carries "guidance": mark it read before you answer, and
 reply by its id. That holds for every comment after it, so it is said
-once.
+once per monitor, not on every event. For ALL agents, replies, receipt
+acknowledgements and relevant progress go IN REMARK, without duplicate
+assistant-chat answers or spoken updates for each event. Ordinary chat is
+only for explicit requests there or blockers that cannot be sent in Remark.
+Seen-events need no answer. Before responding to a duplicate comment event,
+read the current thread and check your existing replies; do not reply twice.
   * "root" is the thread root's stamp: remark read <file> <root> prints
     the whole thread; "parent" is the comment this one answers. Reply to
     root to answer flat, to time for a side thread.

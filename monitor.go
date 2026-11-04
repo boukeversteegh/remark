@@ -633,7 +633,10 @@ func monGuidance(file, stamp, as string) string {
 		`Then answer it by its own id, the stamp of this event: remark reply "%s" "%s" -as "%s" — `+
 		"that lands at the comment's own level, which is where a conversation continues; "+
 		"add -subthread only for an aside, an off-topic point, or an answer to an older buried comment. "+
-		"Said once: it holds for every comment after this one.",
+		"All agents: replies, receipt acknowledgements and relevant progress go IN REMARK, without duplicate assistant-chat answers or spoken updates for each event. "+
+		"Use ordinary chat only when the user explicitly asks there or a blocker cannot be reported through Remark. "+
+		"Seen events need no reply. For duplicate comment events, check the current thread and your existing replies; do not reply twice. "+
+		"Said once per monitor, on its first comment: apply these rules to later events too.",
 		f, stamp, who, f, stamp, who)
 }
 
@@ -808,6 +811,7 @@ func runMonitor(args []string) {
 	as := fs.String("as", "", "the agent's own author name: announces presence and implies -ignore-author for it")
 	ignore := fs.String("ignore-author", "", "comma-separated authors whose changes are not reported (deprecated alias: prefer -as)")
 	asJSON := fs.Bool("json", false, "emit NDJSON instead of human-readable lines")
+	stdout := fs.Bool("stdout", false, "write events to stdout even when CODEX_THREAD_ID is set")
 	interval := fs.Duration("interval", 300*time.Millisecond, "poll interval")
 	var threadSels monListFlag
 	fs.Var(&threadSels, "thread", "only report threads whose root matches this selector (timestamp or exact title); repeatable or comma-separated")
@@ -831,6 +835,36 @@ func runMonitor(args []string) {
 		}
 	}
 	fs.Parse(flagArgs)
+
+	var queue *monCodexQueue
+	if thread := monCodexThread(os.Getenv("CODEX_THREAD_ID"), *stdout); thread != "" {
+		var err error
+		queue, err = monNewCodexQueue(thread)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "remark monitor:", err)
+			os.Exit(1)
+		}
+		*asJSON = true
+		fmt.Fprintf(os.Stderr, "remark monitor: queueing events to Codex thread %s (acceptance is not a read receipt); -stdout disables this\n", thread)
+	}
+	var pending []string
+	emit := func(line string) {
+		if queue != nil {
+			pending = append(pending, line)
+		} else {
+			fmt.Println(line)
+		}
+	}
+	flush := func() {
+		if queue != nil && len(pending) > 0 {
+			if err := queue.send(pending); err != nil {
+				fmt.Fprintln(os.Stderr, "remark monitor:", err)
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "remark monitor: codex queue accepted %d event(s) for %s (not a read receipt)\n", len(pending), queue.thread)
+			pending = nil
+		}
+	}
 
 	var files []string
 	seen := map[string]bool{}
@@ -907,9 +941,9 @@ func runMonitor(args []string) {
 				fmt.Fprintln(os.Stderr, "remark monitor: "+msg)
 				if *asJSON {
 					j, _ := json.Marshal(map[string]any{"type": "warning", "text": msg, "pid": d.PID, "sid": d.Sid, "cwd": d.Cwd})
-					fmt.Println(string(j))
+					emit(string(j))
 				} else {
-					fmt.Println("⚠ " + msg)
+					emit("⚠ " + msg)
 				}
 			}
 		}
@@ -995,9 +1029,9 @@ func runMonitor(args []string) {
 			n, filepath.Base(f), monBacklogCap, filepath.ToSlash(f), *as)
 		if *asJSON {
 			j, _ := json.Marshal(map[string]any{"type": "warning", "file": filepath.Base(f), "text": msg, "skipped": n})
-			fmt.Println(string(j))
+			emit(string(j))
 		} else {
-			fmt.Println("⚠ " + msg)
+			emit("⚠ " + msg)
 		}
 	}
 
@@ -1008,6 +1042,8 @@ func runMonitor(args []string) {
 		}
 		return s
 	}
+
+	flush() // startup warnings also reach the selected transport
 
 	// the first comment this monitor delivers carries the read-marker
 	// instruction: an agent that answers a long question first and marks it
@@ -1076,7 +1112,7 @@ func runMonitor(args []string) {
 					// and the reply command that would have done it. Comments
 					// written through remark reply/thread are on record and stay
 					// silent, so this only ever fires for hand edits.
-					if *as != "" && actor == *as && (ev.Type == "comment" || ev.Type == "stamped") &&
+					if queue == nil && *as != "" && actor == *as && (ev.Type == "comment" || ev.Type == "stamped") &&
 						ev.Time != "" && ev.Time != "now" && !monWrittenByTool(f, ev.Time) {
 						target := ev.Parent
 						if target == "" {
@@ -1112,8 +1148,11 @@ func runMonitor(args []string) {
 					ev.Guidance = monGuidance(f, ev.Time, *as)
 				}
 				if *asJSON {
+					if queue != nil {
+						ev.File = filepath.ToSlash(f)
+					}
 					j, _ := json.Marshal(ev)
-					fmt.Println(string(j))
+					emit(string(j))
 				} else {
 					mark := "💬"
 					suffix := ""
@@ -1182,6 +1221,8 @@ func runMonitor(args []string) {
 					}
 				}
 			}
+			// Advance delivery and saved catch-up state only after acceptance.
+			flush()
 			if emitted {
 				// events left the monitor — the honest per-file delivery stamp
 				stampDelivered(f)

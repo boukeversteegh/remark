@@ -26,7 +26,7 @@ func TestHarnessLiveMonitorsRecordTheirOwnSession(t *testing.T) {
 	}
 	abs, _ := filepath.Abs(exe)
 
-	work := t.TempDir()             // ONE directory, two sessions in it
+	work := t.TempDir() // ONE directory, two sessions in it
 	doc := filepath.Join(work, "d.md")
 	os.WriteFile(doc, []byte("# D\n\ntext.\n\n- [ ] Me (2026-09-20 09:00:00): **T** x <!--thread-->\n"), 0o644)
 
@@ -47,7 +47,7 @@ func TestHarnessLiveMonitorsRecordTheirOwnSession(t *testing.T) {
 	remarkCfg := t.TempDir()
 	var procs []*exec.Cmd
 	for _, c := range cases {
-		cmd := exec.Command(abs, "monitor", doc, "-as", c.name)
+		cmd := exec.Command(abs, "monitor", "-stdout", doc, "-as", c.name)
 		env := append(os.Environ(),
 			"APPDATA="+remarkCfg, "XDG_CONFIG_HOME="+remarkCfg,
 			"CLAUDECODE=1",

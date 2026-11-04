@@ -126,10 +126,51 @@ recent files. Try it on the bundled sample: `remark.exe examples\demo.md`.
 telling an agent "let's discuss this in doc.md, run `remark --help` to learn
 the format" is enough for it to participate correctly.
 
+**Communication through Remark — all agents (including Codex and Claude):**
+keep replies, receipt acknowledgements and relevant progress **in Remark**.
+Do not duplicate them as assistant-chat answers or spoken progress after
+each event. Use the ordinary chat only when the user explicitly asks there,
+or when a blocker cannot be reported through Remark. A `seen` event needs
+no reply. A duplicate comment event must not produce a duplicate reply:
+check the current thread and your existing response before answering again.
+
+On receiving a comment, first run `remark seen <file> <comment-id> -as <name>`,
+then, when a response is needed, `remark reply <file> <comment-id> -as <name>
+-text ...`. Use the event's own `time` as the comment ID; `root` and `parent`
+provide context. Keep the same identity for the monitor and all writes.
+The general handling guidance accompanies only the **first comment per
+monitor**, not every event; apply it to subsequent comments too.
+
 ```
 remark monitor <files-or-globs...> [-as name] [-json] [-interval 300ms]
-                                   [-thread sel[,sel...]] [-mine]
+                                   [-thread sel[,sel...]] [-mine] [-stdout]
 ```
+
+Inside Codex, `remark monitor` automatically detects `CODEX_THREAD_ID` and
+sends relevant events to that same chat using `codex queue`. Start it in
+the background; no extra Codex flag or Remark queue command is needed.
+Use `-stdout` to explicitly keep ordinary stdout monitoring within Codex.
+Queue messages contain NDJSON with absolute file, section, thread, root,
+parent and author context, batching nearby events per file/poll. `-json`
+continues to select NDJSON for stdout; queue messages always use it.
+
+Keep using the monitor's `-as` identity for replies and read-markers: its
+own events and self hints never queue back, preventing answer loops.
+Existing scope, mentions, DM routing and author filters apply unchanged.
+`codex` must be on PATH (native CLI or the standard Windows npm shim).
+A queue error or 30-second timeout stops the monitor with a clear stderr
+error and nonzero exit; it does not silently fall back to stdout or retry
+an uncertain acceptance. That file's saved baseline and delivery stamp
+advance only after queue acceptance. Restarting catches up; partial batch
+acceptance may replay events, so mark comments read as they arrive.
+
+Queue acceptance is **not confirmation that Codex read the event**. It
+queues a follow-up processed after the active turn ends; it does not steer
+that turn. The target chat must
+be loaded; Remark does not assume support for `--resume`. See the
+[Codex queue documentation](https://learn.chatgpt.com/docs/developer-commands#codex-queue).
+Outside Codex (or with `-stdout`), use a facility that streams stdout while
+the monitor runs.
 
 `-as` is the agent's own author name: its writes are excluded from the
 event stream, and the monitor drops a pid-file style presence record so any

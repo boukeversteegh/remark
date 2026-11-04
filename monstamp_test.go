@@ -31,7 +31,7 @@ func TestMonitorPlainLinesCarryStamp(t *testing.T) {
 	if err := os.WriteFile(doc, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "monitor", "-as", "Tester", "-interval", "100ms", doc)
+	cmd := exec.Command(exe, "monitor", "-stdout", "-as", "Tester", "-interval", "100ms", doc)
 	cfg := filepath.Join(dir, "cfg")
 	cmd.Env = append(os.Environ(),
 		"APPDATA="+cfg, "LOCALAPPDATA="+cfg, "XDG_CONFIG_HOME="+cfg, "HOME="+dir, "USERPROFILE="+dir)

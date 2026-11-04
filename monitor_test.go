@@ -102,7 +102,7 @@ func TestMonitorDeliversUnreadOnStart(t *testing.T) {
 	if err := os.WriteFile(doc, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "monitor", "-as", "Tester", "-json", "-interval", "100ms", doc)
+	cmd := exec.Command(exe, "monitor", "-stdout", "-as", "Tester", "-json", "-interval", "100ms", doc)
 	cfg := filepath.Join(dir, "cfg")
 	cmd.Env = append(os.Environ(),
 		"APPDATA="+cfg, "LOCALAPPDATA="+cfg, "XDG_CONFIG_HOME="+cfg, "HOME="+dir, "USERPROFILE="+dir)
@@ -164,7 +164,7 @@ func TestMonitorGuidanceOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(exe, "monitor", "-as", "Tester", "-json", "-interval", "100ms", doc)
+	cmd := exec.Command(exe, "monitor", "-stdout", "-as", "Tester", "-json", "-interval", "100ms", doc)
 	// an isolated config: a monitor writes presence and per-name state, and
 	// must never touch the developer's own
 	cfg := filepath.Join(dir, "cfg")

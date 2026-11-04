@@ -2,6 +2,23 @@
 
 One guard, and nothing else.
 
+For all agents, including Claude and Codex, communication through Remark
+stays in Remark: write replies, receipt acknowledgements and relevant
+progress there, without duplicate assistant-chat answers or spoken updates
+for each event. Use ordinary chat only when explicitly requested there, or
+when a blocker cannot be reported through Remark. `seen` events need no
+reply; check existing thread replies before answering a duplicate event.
+Run `remark seen <file> <comment-id> -as <name>` on receipt, before
+`remark reply <file> <comment-id> -as <name> -text ...`; use the event's own
+comment ID and the monitor's exact identity. The general handling guidance
+is attached once per monitor, to its first comment, and applies afterwards.
+
+The streaming guard below is for Claude. In Codex, `remark monitor`
+automatically detects `CODEX_THREAD_ID` and sends filtered events through
+`codex queue` to that chat; start it in the background. `-stdout` opts out.
+Queue processing waits until the active turn ends. Keep using `-as` for
+presence and exclusion of your own writes. See `remark help monitor`.
+
 `remark monitor` is a stream: it prints a line per comment for as long as it
 runs. Started from an ordinary shell call it is killed when that call times
 out, or its output is held until it dies — either way the comments never
