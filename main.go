@@ -19,6 +19,10 @@ var token string
 // once one is open, the shared legacy "win" otherwise (and as fallback).
 var winKey = "win"
 
+// settingsTitle names the settings window; the page keeps it, and an open
+// one is found by it
+const settingsTitle = "Settings — remark"
+
 func main() {
 	attachConsole()
 	go sweepOldBinaries()
@@ -129,6 +133,7 @@ func main() {
 	noOpen := flag.Bool("serve", false, "only run the server, do not open anything")
 	fixedToken := flag.String("token", "", "use a fixed auth token instead of a random one (testing)")
 	dmTo := flag.String("to", "", "DM channels: address messages written in this window to one running instance (its session id)")
+	settings := flag.Bool("settings", false, "open the settings window instead of a document")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, agentHelp) }
 	flag.Parse()
 
@@ -190,6 +195,14 @@ func main() {
 	first := ""
 	if len(docs) > 0 {
 		first = docs[0]
+	}
+	if *settings {
+		// the same page in settings mode: its own window, with its own
+		// remembered placement, and no document
+		u += "&settings=1"
+		title = settingsTitle
+		winKey = "win:settings"
+		first = ""
 	}
 	if f := first; f != "" {
 		abs, err := filepath.Abs(f)

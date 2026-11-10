@@ -5,6 +5,11 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-11-10
+
+### Link patterns in Settings
+A settings button in the toolbar opens a Settings window. Under "Link patterns", a regular expression and a link turn matching text into links in every document, such as Jira keys like APP-1203 into `https://<tenant>.atlassian.net/browse/APP-1203`. In the link, `$0` is the whole match, `$1`… a group and `${name}` a named group. Each pattern has an example field that shows the links it makes before saving. Only the display changes: the markdown file stays as it is, and code and existing links are left alone. Open documents pick up saved changes within a few seconds.
+
 ## 2026-11-03
 
 ### Mermaid diagrams

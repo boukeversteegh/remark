@@ -42,6 +42,7 @@ var (
 	pLoadImageW            = user32.NewProc("LoadImageW")
 	pUpdateWindow          = user32.NewProc("UpdateWindow")
 	pFindWindowW           = user32.NewProc("FindWindowW")
+	pIsIconic              = user32.NewProc("IsIconic")
 	pSetWindowPos          = user32.NewProc("SetWindowPos")
 	pSetWindowsHookExW     = user32.NewProc("SetWindowsHookExW")
 	pUnhookWindowsHookEx   = user32.NewProc("UnhookWindowsHookEx")
@@ -115,6 +116,28 @@ var (
 
 // openWithDialog shows the native Open-with dialog owned by the window;
 // false when no window is up (a -serve process), so callers can fall back.
+// raiseWindowTitled brings an open remark window with exactly this title
+// to the front, restoring it when minimized; false when there is none. The
+// search is limited to remark's own window class: the shell keeps proxy
+// windows (Windows.Internal.Shell.TabProxyWindow) with the titles of windows
+// long closed, and raising one of those opened nothing.
+func raiseWindowTitled(title string) bool {
+	t, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return false
+	}
+	cls, _ := syscall.UTF16PtrFromString("webview")
+	h, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(t)))
+	if h == 0 {
+		return false
+	}
+	if iconic, _, _ := pIsIconic.Call(h); iconic != 0 {
+		pShowWindow.Call(h, 9) // SW_RESTORE
+	}
+	pSetForegroundWindow.Call(h)
+	return true
+}
+
 func openWithDialog(path string) bool {
 	if uiDispatch == nil || mainHwnd == 0 {
 		return false

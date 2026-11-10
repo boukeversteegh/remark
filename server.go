@@ -512,9 +512,16 @@ func handleGetPrefs(w http.ResponseWriter, r *http.Request) {
 		if docs == nil {
 			docs = []string{}
 		}
+		// the owner's link patterns render on members' screens too: they
+		// shape how the shared text reads, not who anyone is
+		var links json.RawMessage
+		if !prefsGetKey("linkRules", &links) {
+			links = json.RawMessage("[]")
+		}
 		jsonOut(w, http.StatusOK, map[string]any{
-			"gateway": true,
-			"recents": docs,
+			"gateway":   true,
+			"linkRules": links,
+			"recents":   docs,
 			"group": map[string]any{
 				"id": g.ID, "name": g.Name, "owner": owner,
 				"members": groupMemberNames(g),
@@ -831,6 +838,21 @@ func newMux() *http.ServeMux {
 	// the firewall stands between a listening gateway and the phone; Windows
 	// will not re-raise its own "allow access" alert once any rule exists, so
 	// remark asks for consent once (UAC) and writes the rule itself
+	// Settings is a window of its own: raised when it is already open,
+	// started otherwise
+	mux.HandleFunc("POST /api/settings/open", authed(func(w http.ResponseWriter, r *http.Request) {
+		if !raiseWindowTitled(settingsTitle) {
+			exe, err := os.Executable()
+			if err == nil {
+				err = exec.Command(exe, "-settings").Start()
+			}
+			if err != nil {
+				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("POST /api/firewall/allow", authed(func(w http.ResponseWriter, r *http.Request) {
 		// the rule is scoped to the binary, not to a port: the gateway picks a
 		// new port freely and the permission still holds

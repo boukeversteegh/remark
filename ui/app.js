@@ -48,10 +48,14 @@ const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const scroller = () => $('#main');
 
 marked.use({ gfm: true });
+// the user's link patterns (Settings), compiled; rendering only
+let LINKS = [];
+function setLinkRules(rules) { LINKS = RvLinks.compile(rules || []); }
 function md(text) {
   const clean = DOMPurify.sanitize(marked.parse(text));
   const needsRefs = /#r\d{8}/.test(clean);
-  if (!clean.includes('<img') && !needsRefs) return clean;
+  const needsLinks = LINKS.some(c => c.re);
+  if (!clean.includes('<img') && !needsRefs && !needsLinks) return clean;
   const tpl = document.createElement('template');
   tpl.innerHTML = clean;
   // relative image links resolve against the DOCUMENT's folder, not the
@@ -64,6 +68,7 @@ function md(text) {
     }
   }
   if (needsRefs) linkCommentRefs(tpl.content);
+  if (needsLinks) RvLinks.apply(tpl.content, LINKS);
   return tpl.innerHTML;
 }
 
@@ -196,7 +201,14 @@ function wireListItems(rootNode, mdText, seen, title, onPick) {
   });
 }
 
-function mdInline(text) { return DOMPurify.sanitize(marked.parseInline(text)); }
+function mdInline(text) {
+  const clean = DOMPurify.sanitize(marked.parseInline(text));
+  if (!LINKS.some(c => c.re)) return clean;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean;
+  RvLinks.apply(tpl.content, LINKS);
+  return tpl.innerHTML;
+}
 
 // fenced code gets colors after render: the fence's language tag wins,
 // detection is the fallback; sanitized HTML goes in, hljs spans come out
@@ -379,11 +391,12 @@ function devicePrefs() {
 async function loadPrefs() {
   const r = await api('GET', '/api/prefs');
   PREFS = r.json || {};
+  setLinkRules(PREFS.linkRules);
   if (PREFS.gateway) {
     // keys the server injected are the session's identity, not layout —
     // restore them BEFORE merging device prefs, because isDevicePref()
     // depends on PREFS.group being present
-    const keep = { gateway: true, group: PREFS.group, recents: PREFS.recents };
+    const keep = { gateway: true, group: PREFS.group, recents: PREFS.recents, linkRules: PREFS.linkRules };
     const d = devicePrefs();
     for (const k of Object.keys(PREFS)) if (isDevicePref(k)) delete PREFS[k];
     for (const k of Object.keys(keep)) if (keep[k] !== undefined) PREFS[k] = keep[k];
@@ -5048,6 +5061,202 @@ function openEvents() {
   es.onerror = () => setStatus('warn', 'watcher reconnecting…');
 }
 
+async function refreshLinkRules() {
+  if (document.hidden) return;
+  const r = await api('GET', '/api/prefs').catch(() => null);
+  if (!r || !r.json) return;
+  const next = r.json.linkRules || [];
+  if (JSON.stringify(next) === JSON.stringify(PREFS.linkRules || [])) return;
+  PREFS.linkRules = next;
+  setLinkRules(next);
+  if (!S.doc) return;
+  const anchor = captureScrollAnchor();
+  render();
+  restoreScrollAnchor(anchor);
+}
+
+// ---------------------------------------------------------------------------
+// settings: a window of its own (remark -settings), the same page in a
+// settings mode. Link patterns: text matching a regex renders as a link; the
+// example under each rule shows the result live, before anything is saved.
+// ---------------------------------------------------------------------------
+function wireSettingsButton() {
+  const b = $('#settingsBtn');
+  if (!b) return;
+  if (PREFS.gateway || qs.get('settings')) { b.remove(); return; }
+  b.innerHTML = iconHTML('settings');
+  b.addEventListener('click', () => {
+    fetch('/api/settings/open?t=' + TOKEN, { method: 'POST' })
+      .then(r => r.json())
+      .then(j => { if (j && j.error) toast('warn', 'Could not open Settings: ' + String(j.error).replace(/[<>&]/g, '')); })
+      .catch(() => toast('warn', 'Could not reach the server.'));
+  });
+}
+
+const LINK_RULE_SAMPLE = {
+  name: 'Jira',
+  pattern: String.raw`\b[A-Z][A-Z0-9]+-\d+\b`,
+  url: 'https://<tenant>.atlassian.net/browse/$0',
+  example: 'Fixed in APP-1203, follow-up in APP-1210.',
+};
+
+function showSettings() {
+  setAppTitle('Settings — remark');
+  document.body.classList.add('landing', 'settings');
+  $('#brandmark').innerHTML = iconHTML('settings');
+  const host = $('#settings');
+  host.classList.remove('hidden');
+  host.innerHTML = '';
+  const rules = (Array.isArray(PREFS.linkRules) ? PREFS.linkRules : []).map(r => Object.assign({}, r));
+  let saved = JSON.stringify(rules);
+
+  const card = document.createElement('div');
+  card.className = 'settings-card';
+  card.innerHTML =
+    '<h1>Settings</h1>' +
+    '<section class="sset">' +
+    '<h2>Link patterns</h2>' +
+    '<p class="shelp">Text that matches a pattern is shown as a link in every document. ' +
+    'Only the display changes: the markdown file stays as it is. ' +
+    'The pattern is a JavaScript regular expression. In the link, <code>$0</code> is the whole match, ' +
+    '<code>$1</code>, <code>$2</code>… are the groups in parentheses, and <code>${name}</code> is a named group. ' +
+    'A link without <code>https://</code> gets it.</p>' +
+    '<div class="srules"></div>' +
+    '<div class="sactions">' +
+    '<button type="button" class="sadd">Add pattern</button>' +
+    '<span class="sspacer"></span>' +
+    '<span class="sstate"></span>' +
+    '<button type="button" class="ssave">Save</button>' +
+    '</div>' +
+    '</section>';
+  host.appendChild(card);
+  const list = $('.srules', card);
+  const state = $('.sstate', card);
+  const saveBtn = $('.ssave', card);
+
+  const dirty = () => JSON.stringify(rules) !== saved;
+  const showState = () => {
+    const d = dirty();
+    saveBtn.disabled = !d;
+    state.textContent = d ? 'Unsaved changes' : (rules.length ? 'Saved' : '');
+    state.classList.toggle('dirty', d);
+  };
+
+  // the example rendered the way a document renders it, with this one
+  // rule applied, and every link it makes spelled out
+  const note = (cls, text) => {
+    const e = document.createElement('div');
+    e.className = cls;
+    e.textContent = text;
+    return e;
+  };
+  const preview = (rule, out) => {
+    out.innerHTML = '';
+    const [c] = RvLinks.compile([rule]);
+    if (c.error) {
+      out.appendChild(note('serr', c.error === 'no pattern' ? 'Enter a pattern.'
+        : c.error === 'no link' ? 'Enter a link.'
+        : 'The pattern is not a valid regular expression: ' + c.error));
+      return;
+    }
+    if (!rule.example) {
+      out.appendChild(note('snote', 'Type an example to see the links it makes.'));
+      return;
+    }
+    const rendered = document.createElement('div');
+    rendered.className = 'srendered';
+    const tpl = document.createElement('template');
+    tpl.innerHTML = DOMPurify.sanitize(marked.parse(rule.example));
+    RvLinks.apply(tpl.content, [c]);
+    rendered.appendChild(tpl.content);
+    out.appendChild(rendered);
+    const ms = RvLinks.matches(rule.example, [c]);
+    if (!ms.length) { out.appendChild(note('snote', 'No match in the example.')); return; }
+    const ul = document.createElement('ul');
+    ul.className = 'smatches';
+    for (const x of ms) {
+      const li = document.createElement('li');
+      const t = document.createElement('code');
+      t.textContent = x.text;
+      const a = document.createElement('a');
+      a.href = x.href;
+      a.textContent = x.href;
+      li.append(t, document.createTextNode(' → '), a);
+      ul.appendChild(li);
+    }
+    out.appendChild(ul);
+  };
+
+  const field = (label, key, rule, onInput, opts) => {
+    const wrap = document.createElement('label');
+    wrap.className = 'sfield' + (opts.wide ? ' wide' : '');
+    const l = document.createElement('span');
+    l.textContent = label;
+    const inp = document.createElement('input');
+    inp.spellcheck = false;
+    inp.autocomplete = 'off';
+    inp.value = rule[key] || '';
+    inp.placeholder = opts.placeholder || '';
+    if (opts.mono) inp.classList.add('mono');
+    inp.dataset.key = key;
+    inp.addEventListener('input', () => { rule[key] = inp.value; onInput(); });
+    wrap.append(l, inp);
+    return wrap;
+  };
+
+  const draw = () => {
+    list.innerHTML = '';
+    if (!rules.length) list.appendChild(note('snote sempty', 'No patterns yet. "Add pattern" starts from a Jira example.'));
+    rules.forEach((rule, i) => {
+      const box = document.createElement('div');
+      box.className = 'srule';
+      const out = document.createElement('div');
+      out.className = 'spreview';
+      const changed = () => { preview(rule, out); showState(); };
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'iconbtn sdel';
+      del.title = 'Remove this pattern';
+      del.innerHTML = iconHTML('trash-2');
+      del.addEventListener('click', () => { rules.splice(i, 1); draw(); showState(); });
+      const grid = document.createElement('div');
+      grid.className = 'sgrid';
+      grid.append(
+        field('Name', 'name', rule, changed, { placeholder: 'Jira' }),
+        field('Pattern', 'pattern', rule, changed, { placeholder: LINK_RULE_SAMPLE.pattern, mono: true }),
+        field('Link', 'url', rule, changed, { placeholder: LINK_RULE_SAMPLE.url, mono: true, wide: true }),
+        field('Example', 'example', rule, changed, { placeholder: 'Fixed in APP-1203', wide: true }));
+      box.append(del, grid, out);
+      list.appendChild(box);
+      preview(rule, out);
+    });
+  };
+
+  $('.sadd', card).addEventListener('click', () => {
+    rules.push(Object.assign({}, LINK_RULE_SAMPLE));
+    draw();
+    showState();
+    const last = list.querySelector('.srule:last-child input[data-key="url"]');
+    if (last) { last.focus(); last.select(); }
+  });
+  const save = () => {
+    if (!dirty()) return;
+    const clean = rules.map(r => ({ name: r.name || '', pattern: r.pattern || '', url: r.url || '', example: r.example || '' }));
+    setPref('linkRules', clean);
+    setLinkRules(clean);
+    PREFS.linkRules = clean;
+    saved = JSON.stringify(rules);
+    showState();
+  };
+  saveBtn.addEventListener('click', save);
+  addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  });
+  addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+  draw();
+  showState();
+}
+
 // ---------------------------------------------------------------------------
 // recents / landing
 // ---------------------------------------------------------------------------
@@ -5822,6 +6031,8 @@ async function init() {
   loadFocus();
   applyZoom();
   wireWindowChrome(); // the landing page has the toolbar too
+  wireSettingsButton();
+  if (qs.get('settings')) { showSettings(); dismissSplash(); return; }
   if (!S.path) { showLanding(); dismissSplash(); return; }
   applyChrome();
   scroller().focus({ preventScroll: true }); // keyboard scrolling goes to the scroller
@@ -5853,6 +6064,10 @@ async function init() {
   openEvents();
   fetchPresence();
   setInterval(fetchPresence, 5000);
+  // link patterns saved in the Settings window show up here without a
+  // reload: checked every few seconds and whenever this window is focused
+  setInterval(refreshLinkRules, 3000);
+  addEventListener('focus', refreshLinkRules);
   dismissSplash();
 
   // return to an in-progress draft after a restart

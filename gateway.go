@@ -303,7 +303,7 @@ func gatewayHandler(mux http.Handler) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/api/openfile", "/api/openurl", "/api/openwith", "/api/dm", "/api/restart",
-			"/api/restartall", "/api/gateway/start", "/api/gateway/stop", "/api/firewall/allow":
+			"/api/restartall", "/api/settings/open", "/api/gateway/start", "/api/gateway/stop", "/api/firewall/allow":
 			http.Error(w, "not available through the gateway", http.StatusForbidden)
 			return
 		}

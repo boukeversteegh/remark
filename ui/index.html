@@ -43,6 +43,7 @@
     <button id="openWithBtn" class="iconbtn" title="Open in another app…"></button>
     <button id="gatewayBtn" class="iconbtn" title="Gateway — put this document on your phone"></button>
   </div>
+  <button id="settingsBtn" class="iconbtn" title="Settings — link patterns"></button>
   <label class="me" title="Comments you write are signed with this name">as<input id="meInput" size="9" spellcheck="false"></label>
   <div id="status" class="statuschip"></div>
   <!-- caption buttons: only shown inside the native window, where the host
@@ -76,6 +77,8 @@
   </div>
 </div>
 
+<div id="settings" class="hidden"></div>
+
 <main id="main" class="hidden mode-inline" tabindex="-1">
   <nav id="outline"></nav>
   <div id="docwrap">
@@ -92,6 +95,7 @@
 <script src="/vendor/highlight.js"></script>
 <script src="/icons.js"></script>
 <script src="/parser.js"></script>
+<script src="/links.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
