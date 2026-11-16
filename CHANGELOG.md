@@ -5,6 +5,11 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-11-16
+
+### Focus mode shows a whole section
+In focus mode, clicking a section title in the outline focuses that section: the board shows its heading, its text and every thread in it, subsections included. A section without any threads can now be read in focus mode too. The unread pill counts only that section, clicking a thread row narrows the focus to that thread, and Esc or "Whole document" leaves.
+
 ## 2026-11-10
 
 ### Link patterns in Settings

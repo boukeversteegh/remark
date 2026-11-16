@@ -713,16 +713,52 @@ function saveFocus() {
   if (S.mobile || !S.path) return;
   try {
     if (S.focusThread) localStorage.setItem(focusKey(), S.focusThread);
+    else if (S.focusSection) localStorage.setItem(focusKey(), 'section:' + S.focusSection);
     else localStorage.removeItem(focusKey());
   } catch (e) { /* blocked storage: session-only */ }
 }
 function loadFocus() {
-  S.focusThread = null;
+  S.focusThread = S.focusSection = null;
   if (S.mobile || !S.path) return;
   try {
-    // a thread that has since gone is dropped by render's own check
-    S.focusThread = localStorage.getItem(focusKey()) || null;
+    // a thread or section that has since gone is dropped by render's own check
+    const v = localStorage.getItem(focusKey()) || null;
+    if (v && v.startsWith('section:')) S.focusSection = v.slice(8);
+    else S.focusThread = v;
   } catch (e) { /* unreadable: no focus */ }
+}
+// focus comes in two shapes: one thread (S.focusThread, its root's time) or
+// one section (S.focusSection, its heading's block key) — the heading with
+// every block and thread up to the next heading of the same or higher level
+function focusOn() { return !!(S.focusThread || S.focusSection); }
+function sectionBlocks(key) {
+  const bs = (S.parsed && S.parsed.blocks) || [];
+  const i = bs.findIndex(b => b.type === 'heading' && b.key === key);
+  if (i < 0) return null;
+  let j = i + 1;
+  while (j < bs.length && !(bs[j].type === 'heading' && bs[j].level <= bs[i].level)) j++;
+  return bs.slice(i, j);
+}
+// the thread roots the focused section holds (empty outside section focus)
+function focusedSectionRoots() {
+  const out = new Set();
+  for (const b of (S.focusSection && sectionBlocks(S.focusSection)) || []) {
+    if (b.type === 'thread') out.add(b.thread);
+  }
+  return out;
+}
+// does the current focus show this thread root?
+function focusShows(root) {
+  if (S.focusThread) return root.time === S.focusThread;
+  if (S.focusSection) return focusedSectionRoots().has(root);
+  return true;
+}
+// any jump to a comment the focus does not show narrows it to that thread
+function focusFollow(root) {
+  if (!focusOn() || !root.time || focusShows(root)) return false;
+  S.focusSection = null;
+  S.focusThread = root.time;
+  return true;
 }
 function dateFilterKey() { return 'remark:datefilter:' + S.path; }
 function saveDateFilter() {
@@ -762,15 +798,21 @@ function threadPassesFilters(th) {
   if (searchOn() && !threadHasSearchMatch(th)) return false;
   return true;
 }
-// the threads actually on the board right now — focus mode shows exactly one
+// the threads actually on the board right now — focus mode shows exactly one,
+// or exactly one section's
 function visibleThreadRoots() {
   if (!S.parsed) return [];
   const out = [];
+  const secRoots = S.focusSection ? focusedSectionRoots() : null;
   for (const b of S.parsed.blocks) {
     if (b.type !== 'thread') continue;
     const th = b.thread;
     if (S.focusThread) {
       if (th.time === S.focusThread) out.push(th);
+      continue;
+    }
+    if (secRoots) {
+      if (secRoots.has(th) && !threadHiddenByResolved(th)) out.push(th);
       continue;
     }
     if (threadHiddenByResolved(th) || !threadPassesFilters(th)) continue;
@@ -1402,7 +1444,23 @@ function render() {
   // focus: the board shows ONE thread (under its section heading) — that
   // is what rescues the scrollbar — while the outline keeps every row,
   // the others dimmed, for switching. A bar on top is the way back.
+  // A focused section shows the heading and everything under it, prose and
+  // threads alike, subsections included.
   let focusKeep = null;
+  const focusBar = label => {
+    const back = document.createElement('button');
+    back.className = 'focusback';
+    back.innerHTML = iconHTML('corner-down-right');
+    back.appendChild(document.createTextNode('Whole document'));
+    back.addEventListener('click', () => exitFocus());
+    doc.appendChild(back);
+    if (label) {
+      const lbl = document.createElement('span');
+      lbl.className = 'focuslabel';
+      lbl.textContent = label;
+      doc.appendChild(lbl);
+    }
+  };
   if (S.focusThread) {
     const froot = parsed.blocks.find(b => b.type === 'thread' && b.thread.time === S.focusThread);
     if (!froot) {
@@ -1420,18 +1478,14 @@ function render() {
           focusKeep.add(b);
         }
       }
-      const back = document.createElement('button');
-      back.className = 'focusback';
-      back.innerHTML = iconHTML('corner-down-right');
-      back.appendChild(document.createTextNode('Whole document'));
-      back.addEventListener('click', () => exitFocus());
-      doc.appendChild(back);
-      if (froot.thread.title) {
-        const lbl = document.createElement('span');
-        lbl.className = 'focuslabel';
-        lbl.textContent = froot.thread.title;
-        doc.appendChild(lbl);
-      }
+      focusBar(froot.thread.title);
+    }
+  } else if (S.focusSection) {
+    const sec = sectionBlocks(S.focusSection);
+    if (!sec) S.focusSection = null; // heading gone or renamed
+    else {
+      focusKeep = new Set(sec);
+      focusBar(null);
     }
   }
   // tag filter: only the threads carrying every active tag, under their
@@ -1441,9 +1495,9 @@ function render() {
   // The date filter composes with it: each narrows what the other leaves, and
   // one bar names whichever are on.
   let tagKeep = null;
-  const dateOn = dateFilterOn() && !S.focusThread;
-  const findOn = searchOn() && !S.focusThread;
-  if ((S.tagFilter.size || dateOn || findOn) && !S.focusThread) {
+  const dateOn = dateFilterOn() && !focusOn();
+  const findOn = searchOn() && !focusOn();
+  if ((S.tagFilter.size || dateOn || findOn) && !focusOn()) {
     tagKeep = new Set();
     let lastHeading = null;
     for (const b of parsed.blocks) {
@@ -3079,14 +3133,16 @@ function renderConflicts() {
 // ---------------------------------------------------------------------------
 let unreadCursor = -1;
 // the pill counts and cycles only what is on screen: in focus mode the
-// focused thread, under a tag filter the matching threads
+// focused thread or section, under a tag filter the matching threads
 function visibleUnread() {
   if (!S.parsed) return [];
+  const secRoots = S.focusSection ? focusedSectionRoots() : null;
   return S.parsed.items.filter(it => {
     if (!isUnread(it)) return false;
     let r = it;
     while (r.parent) r = r.parent;
     if (S.focusThread) return r.time === S.focusThread;
+    if (secRoots) return secRoots.has(r);
     if (S.tagFilter.size) return threadMatchesFilter(r);
     return true;
   });
@@ -3100,7 +3156,7 @@ function updateUnreadUI() {
   setAppTitle((unread.length ? '(' + unread.length + ') ' : '') + docDisplayName());
   updateFilenameUI();
   const fm = $('#focusModeBtn');
-  if (fm) fm.classList.toggle('active', !!S.focusThread);
+  if (fm) fm.classList.toggle('active', focusOn());
 }
 
 // the document is named by its first heading; the filename disambiguates
@@ -3157,11 +3213,9 @@ function revealItem(it) {
   // …and past single-thread mode: in focus mode the board holds one thread,
   // so a jump into another one used to land on nothing at all. Being sent to
   // a comment moves the focus to its thread, and the parents unfolded above
-  // bring the comment itself into view.
-  if (S.focusThread && root.time && S.focusThread !== root.time) {
-    S.focusThread = root.time;
-    unreadCursor = -1; // a new thread starts its unread cycle at the top
-  }
+  // bring the comment itself into view. A focused section that holds the
+  // thread keeps its focus.
+  if (focusFollow(root)) unreadCursor = -1; // a new thread starts its unread cycle at the top
   render();
   const el = $('[data-ikey="' + CSS.escape(it.key) + '"]');
   if (!el) return;
@@ -4400,18 +4454,25 @@ function buildNotifications() {
   return wrap;
 }
 
-// leaving a focus puts you back at the thread's place in the document
+// leaving a focus puts you back at the thread's (or section's) place in the
+// document
 function exitFocus() {
   const t = S.focusThread;
-  S.focusThread = null;
+  const sec = S.focusSection;
+  S.focusThread = S.focusSection = null;
   S.focusPending = false;
   render();
+  if (sec) {
+    const el = $('.block[data-key="' + CSS.escape(sec) + '"]');
+    if (el) el.scrollIntoView({ block: 'start' });
+    return;
+  }
   const el = t && document.getElementById('r' + t.replace(/\D/g, ''));
   if (el) el.scrollIntoView({ block: 'center' });
 }
-// Esc leaves a focused thread — unless you are typing somewhere
+// Esc leaves a focused thread or section — unless you are typing somewhere
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || !S.focusThread) return;
+  if (e.key !== 'Escape' || !focusOn()) return;
   if (e.target.closest && e.target.closest('textarea, input, [contenteditable]')) return;
   e.preventDefault();
   exitFocus();
@@ -4518,7 +4579,7 @@ function wireOutlinePeek() {
 // single-thread mode: the toolbar toggle enters on the thread the scroll
 // spy marks current (else the first), and leaves back to the whole document
 function toggleFocusMode() {
-  if (S.focusThread) { exitFocus(); return; }
+  if (focusOn()) { exitFocus(); return; }
   let time = null;
   const act = $('#outline .otrow.active[data-spy-time]') || $('#outline .otrow[data-spy-time]');
   if (act && S.parsed) {
@@ -4656,7 +4717,7 @@ function buildOutline() {
     // a section's thread rows step in with its title (.orow.l3 and deeper)
     const indent = Math.max(0, Math.min(sec.block.level, 5) - 2) * 14 + 'px';
     const row = document.createElement('div');
-    row.className = 'orow l' + sec.block.level;
+    row.className = 'orow l' + sec.block.level + (S.focusSection === sec.block.key ? ' focused' : '');
     row.dataset.spy = sec.block.key; // scroll spy: the heading block this row stands for
     // fixed-width slot BEFORE the title keeps titles aligned whether or
     // not a section has unread counts
@@ -4679,6 +4740,16 @@ function buildOutline() {
     title.textContent = sec.block.headingText.replace(/[#*_`\[\]]/g, '');
     row.appendChild(title);
     row.addEventListener('click', () => {
+      // in focus mode a section title focuses the whole section: its prose
+      // and every thread in it, subsections included
+      if (focusOn() && !S.mobile) {
+        S.focusThread = null;
+        S.focusSection = sec.block.key;
+        unreadCursor = -1;
+        render();
+        scroller().scrollTop = 0;
+        return;
+      }
       const go = () => {
         const el = $('.block[data-key="' + CSS.escape(sec.block.key) + '"]');
         if (!el) return;
@@ -4686,7 +4757,7 @@ function buildOutline() {
         el.classList.add('anchor-hl');
         setTimeout(() => el.classList.remove('anchor-hl'), 1200);
       };
-      if (S.mobile) { S.focusThread = null; setTab('doc'); render(); requestAnimationFrame(go); } else go();
+      if (S.mobile) { S.focusThread = S.focusSection = null; setTab('doc'); render(); requestAnimationFrame(go); } else go();
     });
     // per-section new-thread: same composer the cluster-end button opens,
     // anchored to the section's last commentable block (or the heading
@@ -4730,9 +4801,13 @@ function buildOutline() {
       const marks = bookmarkedIn(th);
       // a bookmarked thread is always listed, whatever the filter says.
       // Focus mode never REVEALS rows the filters would hide — it only
-      // dims the ones already there (plus the focused thread itself).
-      const isFocused = S.focusThread && th.time === S.focusThread;
-      if (!isFocused) {
+      // dims the ones already there (plus the focused thread itself, or the
+      // focused section's threads, which the board shows past the filters).
+      const isFocused = focusOn() && focusShows(th);
+      if (isFocused) {
+        // the board drops resolved threads from a focused section too
+        if (S.focusSection && !marks.length && threadHiddenByResolved(th)) continue;
+      } else {
         if (!marks.length && threadHiddenByResolved(th)) continue;
         // the filters narrow the outline too, or it would list threads the
         // board is not showing
@@ -4740,7 +4815,8 @@ function buildOutline() {
       }
       const trow = document.createElement('div');
       trow.className = 'otrow' + (marks.length ? ' bookmarked' : '') +
-        (S.focusThread ? (th.time === S.focusThread ? ' focused' : ' dimfocus') : '');
+        (S.focusThread ? (th.time === S.focusThread ? ' focused' : ' dimfocus')
+          : S.focusSection ? (isFocused ? '' : ' dimfocus') : '');
       trow.style.setProperty('--oind', indent);
       if (th.time) trow.dataset.spyTime = th.time.replace(/\D/g, ''); // scroll spy: the root's anchor
       const dot = document.createElement('span');
@@ -4781,8 +4857,9 @@ function buildOutline() {
         // function, which is scoped to the focused thread, so the two
         // controls cannot drift apart. A newly focused thread starts at its
         // first unread; clicking again steps to the next.
-        if (S.focusThread && !S.mobile && th.time) {
+        if (focusOn() && !S.mobile && th.time) {
           if (S.focusThread !== th.time) {
+            S.focusSection = null;
             S.focusThread = th.time;
             unreadCursor = -1;
             render();
@@ -5570,6 +5647,7 @@ function shortStamp(t) {
 function openFromPanel(it, root) {
   if (S.mobile) {
     S.focusThread = root && root.time ? root.time : null;
+    S.focusSection = null;
     setTab('doc');
     render();
     requestAnimationFrame(() => revealItem(it));
@@ -5901,9 +5979,7 @@ function handleLinkClick(e) {
         // filter and moves single-thread mode onto the thread it points at
         const linkRoot = found[0];
         if (linkRoot.time) S.reveal.add(linkRoot.time);
-        if (S.focusThread && linkRoot.time && S.focusThread !== linkRoot.time) {
-          S.focusThread = linkRoot.time;
-        }
+        focusFollow(linkRoot);
         render();
         target = document.getElementById(want);
         if (!target) {

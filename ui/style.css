@@ -657,7 +657,7 @@ body.mobile #notices { bottom: 62px; left: 8px; right: 8px; max-width: none; }
 a:hover .extlink svg { opacity: 1; }
 .otrow.dimfocus { opacity: .45; }
 .otrow.dimfocus:hover { opacity: 1; }
-.otrow.focused { background: var(--surface); border-radius: 8px; }
+.otrow.focused, .orow.focused { background: var(--surface); border-radius: 8px; }
 .rremove:hover { opacity: 1 !important; color: var(--danger); }
 
 /* chat mode: a DM channel is a linear list with a pinned message box — no

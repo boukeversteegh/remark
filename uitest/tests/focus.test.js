@@ -26,6 +26,14 @@ module.exports = async ctx => {
     '',
     '- [x] Me (2026-09-01 12:00:00): **Settled** resolved and quiet <!--thread--> <!--seen:Me-->',
     '',
+    '### Two-sub',
+    '',
+    'Para two-sub.',
+    '',
+    '## Three',
+    '',
+    'Para three, no threads here.',
+    '',
   ].join('\n'));
   const page = await ctx.open(doc);
   const state = () => page.evaluate(() => ({
@@ -73,6 +81,44 @@ module.exports = async ctx => {
   await page.waitForTimeout(300);
   s = await state();
   assert(s.alpha && s.beta && !s.btnOn, 'the toggle leaves the mode as well');
+
+  // in focus mode a section title focuses that whole section — its prose and
+  // threads, subsections included — even a section without any threads
+  const clickSection = name => page.evaluate(n => {
+    [...document.querySelectorAll('#outline .orow')]
+      .find(r => r.querySelector('.otitle').textContent === n).click();
+  }, name);
+  const board = () => page.evaluate(() => document.getElementById('doc').textContent);
+  await page.evaluate(() => document.getElementById('focusModeBtn').click());
+  await page.waitForTimeout(300);
+  await clickSection('Three');
+  await page.waitForTimeout(300);
+  s = await state();
+  let text = await board();
+  assert(text.includes('Para three') && !text.includes('Para one') && !text.includes('Para two'),
+    'a thread-less section shows its own content only');
+  assert(!s.alpha && !s.beta && s.bar && s.btnOn, 'still in focus mode: ' + JSON.stringify(s));
+  assert(s.rows.includes('Alpha:dim') && s.rows.includes('Beta:dim'), 'threads outside it dim: ' + JSON.stringify(s.rows));
+  await clickSection('Two');
+  await page.waitForTimeout(300);
+  s = await state();
+  text = await board();
+  assert(s.beta && !s.alpha && text.includes('Para two.') && text.includes('Para two-sub') && !text.includes('Para three'),
+    'a section shows its threads and subsections: ' + JSON.stringify(s));
+  assertEq(await pill(), '1 unread', 'the pill counts the focused section');
+  assert(s.rows.includes('Beta') && s.rows.includes('Alpha:dim'), 'its threads are not dimmed: ' + JSON.stringify(s.rows));
+  // a thread row narrows a section focus to that thread
+  await page.evaluate(() => {
+    [...document.querySelectorAll('#outline .otrow')]
+      .find(r => r.querySelector('.otxt').textContent === 'Beta').click();
+  });
+  await page.waitForTimeout(300);
+  s = await state();
+  assert(s.rows.includes('Beta:focused') && !(await board()).includes('Para two.'), 'thread focus from a section');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  s = await state();
+  assert(s.alpha && s.beta && !s.bar && !s.btnOn, 'Esc leaves section focus');
 
   // creating a thread while focused moves the focus onto it
   await page.evaluate(() => document.getElementById('focusModeBtn').click());
