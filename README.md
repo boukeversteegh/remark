@@ -12,6 +12,11 @@ about.
 
 ## Why
 
+For file-based integrations, `remark read FILE -json` returns complete structured
+conversations using the CLI's existing parser, without opening a window or
+watching the file. Read-marker toggles, bounded exact-target batches and
+historical imports are covered in [the conversation interface](docs/conversation-sdk.md).
+
 Working with an AI on anything substantial has a familiar failure mode: the
 discussion outgrows the chat.
 

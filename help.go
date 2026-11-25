@@ -27,6 +27,8 @@ Mark received comments read BEFORE replying, by their own comment id.
 Reading and watching:
   remark [flags] [files.md]      open each document in its own window
   remark read <file>             thread index: stamp, author, title, replies
+  remark read <file> -json       full versioned conversation JSON; -source
+                                 includes own source spans (no watcher)
   remark read <file> <sel>       one comment plus subtree; selectors:
                                  "14:05:31", "16:58#2" (nth), "@1310" (line)
   remark monitor <files> -as <name>   watch comments; auto-queues in Codex
@@ -50,8 +52,12 @@ Writing — the verbs:
   remark edit <file> <sel> -title <t>    set the thread's title
   remark seen <file> <sel> -as <name>    your read-marker, the MOMENT a
                                  comment reaches you (reply does it too)
+                                 -off removes it; -json emits a receipt;
+                                 -targets-json reads exact targets on stdin
   remark delete <file> <sel> -as <name>  remove YOUR OWN comment and its
                                  subtree (refused once others replied)
+  remark resolve <file> <sel> -as <author> [-off] [-json]
+                                 close/reopen YOUR OWN resolution checkbox
   remark stamp <file>            fill "(now)" placeholders with real stamps
   remark tag <file> <sel> #a #b -as <name>   tag someone's comment
   remark dm <author> -as <name> [-to <sid>] [-text|-file|stdin]

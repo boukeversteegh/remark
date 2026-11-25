@@ -64,17 +64,14 @@ func runStamp(args []string) {
 		os.Exit(2)
 	}
 	for _, f := range args {
-		b, err := os.ReadFile(f)
-		if err != nil {
+		n := 0
+		if err := writeWithRetryErr(f, func(content string) (string, error) {
+			out, count := stampPlaceholders(content, time.Now())
+			n = count
+			return out, nil
+		}); err != nil {
 			fmt.Fprintln(os.Stderr, "remark stamp:", err)
 			os.Exit(1)
-		}
-		out, n := stampPlaceholders(string(b), time.Now())
-		if n > 0 {
-			if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
-				fmt.Fprintln(os.Stderr, "remark stamp:", err)
-				os.Exit(1)
-			}
 		}
 		fmt.Printf("%s: stamped %d comment(s)\n", f, n)
 	}

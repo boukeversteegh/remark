@@ -17,6 +17,7 @@ package main
 // order, "@1310" the comment that owns file line 1310.
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -30,10 +31,10 @@ type readNode struct {
 	start, ownEnd                      int // 0-based line span of the comment's own lines
 	// tails: the comment's text that resumes after an interjection, as
 	// [start, end) line spans below its children
-	tails [][2]int
-	checked, resolvable                bool
-	parent                             *readNode
-	children                           []*readNode
+	tails               [][2]int
+	checked, resolvable bool
+	parent              *readNode
+	children            []*readNode
 }
 
 func readParse(content string) (lines []string, roots []*readNode, all []*readNode) {
@@ -444,11 +445,16 @@ func readPrintTree(lines []string, n *readNode, depth int) {
 func runRead(args []string) {
 	depth := 1 << 30
 	parents := false
+	asJSON, source := false, false
 	var file string
 	var sels []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "-json" || a == "--json":
+			asJSON = true
+		case a == "-source" || a == "--source":
+			source = true
 		case a == "-depth" || a == "--depth":
 			if i+1 < len(args) {
 				if v, err := strconv.Atoi(args[i+1]); err == nil {
@@ -468,10 +474,25 @@ func runRead(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: remark read <file> [time...] [-depth N] [-parents]")
 		os.Exit(2)
 	}
+	if source && !asJSON || asJSON && (len(sels) > 0 || parents || depth != 1<<30) {
+		fmt.Fprintln(os.Stderr, "remark read: -json reads the complete file; -source requires -json")
+		os.Exit(2)
+	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "remark read:", err)
 		os.Exit(1)
+	}
+	if asJSON {
+		doc, err := conversationJSON(data, source)
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(doc)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "remark read:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	lines, roots, all := readParse(string(data))
 

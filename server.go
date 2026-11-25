@@ -260,6 +260,13 @@ func handlePostFile(w http.ResponseWriter, r *http.Request) {
 	mu := pathMutex(req.Path)
 	mu.Lock()
 	defer mu.Unlock()
+	lock, err := acquireDocumentLock(req.Path, 10*time.Second)
+	if err != nil {
+		jsonOut(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	defer lock.release()
+	req.Path = lock.target
 
 	cur, err := readState(req.Path)
 	if err != nil {
@@ -271,25 +278,12 @@ func handlePostFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dir := filepath.Dir(req.Path)
-	tmp, err := os.CreateTemp(dir, ".remark-tmp-*")
-	if err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	tmpName := tmp.Name()
-	_, werr := tmp.WriteString(req.Content)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmpName)
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "write failed"})
-		return
-	}
-	if st, err := os.Stat(req.Path); err == nil {
-		os.Chmod(tmpName, st.Mode())
-	}
-	if err := os.Rename(tmpName, req.Path); err != nil {
-		os.Remove(tmpName)
+	if err := replaceDocument(req.Path, []byte(req.Content), req.BaseHash); err != nil {
+		if err == errDocumentChanged {
+			fresh, _ := readState(req.Path)
+			jsonOut(w, http.StatusConflict, fresh)
+			return
+		}
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -383,6 +377,7 @@ func handlePostImage(w http.ResponseWriter, r *http.Request) {
 	if ext == "" {
 		ext = "png"
 	}
+	ext = imageNameRe.ReplaceAllString(ext, "-")
 	name := imageNameRe.ReplaceAllString(r.URL.Query().Get("name"), "-")
 	// generic clipboard names carry no information — synthesize from the doc
 	if name == "" || name == "image.png" || name == "image" {
@@ -395,14 +390,27 @@ func handlePostImage(w http.ResponseWriter, r *http.Request) {
 	final := name
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	for i := 2; ; i++ {
-		if _, err := os.Stat(filepath.Join(dir, final)); os.IsNotExist(err) {
+		f, err := os.OpenFile(filepath.Join(dir, final), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err == nil {
+			_, err = f.Write(data)
+			if err == nil {
+				err = f.Sync()
+			}
+			closeErr := f.Close()
+			if err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
 			break
 		}
+		if !os.IsExist(err) {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		final = fmt.Sprintf("%s-%d%s", stem, i, filepath.Ext(name))
-	}
-	if err := os.WriteFile(filepath.Join(dir, final), data, 0o644); err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
 	}
 	jsonOut(w, http.StatusOK, map[string]string{"file": final})
 }

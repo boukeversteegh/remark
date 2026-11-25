@@ -5,6 +5,18 @@ entries a running instance does not know: it asks the newer binary for its
 list and subtracts its own, keyed on entry titles only. Dates are for the
 eye; nothing depends on them.
 
+## 2026-11-25
+
+### Structured conversations for other tools
+`remark read FILE -json` now returns full message bodies, authors, titles,
+read markers, resolution state and exact selectors from the same parser as
+ordinary CLI reads. It reads on demand without a watcher. `seen -off` marks a
+message unread again; `seen -targets-json` updates a bounded set in one write.
+Historical thread/reply imports can request their original time with `-time`.
+`resolve` changes the author's resolution checkbox. CLI and desktop document
+writes now share an adjacent writer lock; concurrent image pastes never replace
+an existing image with the same suggested name.
+
 ## 2026-11-16
 
 ### Focus mode shows a whole section

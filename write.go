@@ -40,7 +40,10 @@ type writeArgs struct {
 	end, plain, stdin, subthread, again, asJSON, opener      bool
 	// keepTitle: a body edit on a thread root keeps the root's title unless
 	// the new text brings its own (the CLI; the window sends the whole text)
-	keepTitle bool
+	keepTitle            bool
+	requestedTime        string
+	seenOff, targetsJSON bool
+	literalBody          bool
 }
 
 // writeRecentDuplicate finds a comment by `as` among candidates carrying the
@@ -101,13 +104,21 @@ func writeParseArgs(args []string) writeArgs {
 		if j := strings.Index(key, "="); j >= 0 {
 			key, val = key[:j], key[j+1:]
 		} else if key != "end" && key != "plain" && key != "stdin" && key != "subthread" &&
-			key != "again" && key != "json" && key != "opener" && i+1 < len(args) {
+			key != "again" && key != "json" && key != "opener" && key != "off" && key != "targets-json" && key != "literal-body" && i+1 < len(args) {
 			i++
 			val = args[i]
 		}
 		switch key {
 		case "as":
 			a.as = val
+		case "time":
+			a.requestedTime = val
+		case "literal-body":
+			a.literalBody = true
+		case "off":
+			a.seenOff = true
+		case "targets-json":
+			a.targetsJSON = true
 		case "text":
 			a.text = val
 		case "file":
@@ -183,10 +194,16 @@ func writeUniqueStamp(content string, now time.Time) string {
 // writeItemLines typesets one comment: the item line at indent, every body
 // line re-indented to indent+2 (fences and tables included, verbatim inside).
 func writeItemLines(indent int, checkbox bool, author, ts, title, body string) []string {
+	return writeItemLinesMode(indent, checkbox, author, ts, title, body, false)
+}
+
+func writeItemLinesMode(indent int, checkbox bool, author, ts, title, body string, literal bool) []string {
 	pad := strings.Repeat(" ", indent)
 	bodyPad := pad + "  "
 	body = strings.ReplaceAll(body, "\r\n", "\n")
-	body = strings.TrimRight(body, " \t\n")
+	if !literal {
+		body = strings.TrimRight(body, " \t\n")
+	}
 	bodyLines := strings.Split(body, "\n")
 	if body == "" {
 		bodyLines = nil
@@ -202,6 +219,9 @@ func writeItemLines(indent int, checkbox bool, author, ts, title, body string) [
 		inline = "**" + strings.TrimSpace(strings.ReplaceAll(title, "**", "")) + "**"
 	} else if len(bodyLines) > 0 && strings.TrimSpace(bodyLines[0]) != "" && !writeBlockyRe.MatchString(strings.TrimSpace(bodyLines[0])) {
 		inline = strings.TrimSpace(bodyLines[0])
+		if literal {
+			inline = bodyLines[0]
+		}
 		bodyLines = bodyLines[1:]
 	}
 	if inline != "" {
@@ -229,6 +249,9 @@ func writeItemLines(indent int, checkbox bool, author, ts, title, body string) [
 		}
 	}
 	if minLead < 0 {
+		minLead = 0
+	}
+	if literal {
 		minLead = 0
 	}
 	for _, l := range bodyLines {
@@ -265,7 +288,7 @@ func writeAddSeen(line, name string) string {
 		}
 		return strings.Replace(line, m[0], "<!--seen:"+names+name+"-->", 1)
 	}
-	return strings.TrimRight(line, " \t") + " <!--seen:" + name + "-->"
+	return line + " <!--seen:" + name + "-->"
 }
 
 // writeInsert splices item lines into content at line index at (after
@@ -313,6 +336,12 @@ func writeLogNote(file, stamp string) {
 // writeWithRetry runs compute on the file's current content and writes the
 // result unless the file changed meanwhile, in which case it recomputes.
 func writeWithRetryErr(file string, compute func(content string) (string, error)) error {
+	lock, err := acquireDocumentLock(file, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lock.release()
+	file = lock.target
 	for attempt := 0; attempt < 3; attempt++ {
 		b, err := os.ReadFile(file)
 		if err != nil {
@@ -332,7 +361,10 @@ func writeWithRetryErr(file string, compute func(content string) (string, error)
 			time.Sleep(150 * time.Millisecond)
 			continue
 		}
-		if err := os.WriteFile(file, []byte(out), 0o644); err != nil {
+		if err := replaceDocument(file, []byte(out), hashBytes(b)); err != nil {
+			if err == errDocumentChanged {
+				continue
+			}
 			return err
 		}
 		return nil
@@ -514,7 +546,7 @@ func writeEdit(a writeArgs, opener *bool) (map[string]any, error) {
 				title = n.title
 			}
 		}
-		item := writeItemLines(n.indent, checkbox, n.author, n.time, title, a.text)
+		item := writeItemLinesMode(n.indent, checkbox, n.author, n.time, title, a.text, a.literalBody)
 		if checkbox && n.checked {
 			item[0] = strings.Replace(item[0], "- [ ] ", "- [x] ", 1)
 		}
@@ -552,13 +584,32 @@ func writeEdit(a writeArgs, opener *bool) (map[string]any, error) {
 // (remark reply marks its parent by itself.)
 func runSeen(args []string) {
 	a := writeParseArgs(args)
-	if a.file == "" || a.sel == "" || a.as == "" {
+	if a.file == "" || (a.sel == "" && !a.targetsJSON) || a.as == "" {
 		fmt.Fprintln(os.Stderr, "usage: remark seen <file> <selector> -as <name>")
 		os.Exit(2)
 	}
-	if _, err := writeSeen(a, true); err != nil {
+	var out map[string]any
+	var err error
+	if a.targetsJSON {
+		var targets []string
+		targets, err = readSeenTargets(os.Stdin)
+		if err == nil {
+			out, err = writeSeenTargets(a, targets, !a.seenOff)
+		}
+	} else {
+		out, err = writeSeen(a, !a.seenOff)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "remark seen: "+err.Error())
 		os.Exit(1)
+	}
+	if a.asJSON {
+		writeJSONOut(out)
+		return
+	}
+	if a.seenOff {
+		fmt.Printf("removed %s's read-marker\n", a.as)
+		return
 	}
 	fmt.Printf("marked %s seen by %s\n", a.sel, a.as)
 }
@@ -566,29 +617,7 @@ func runSeen(args []string) {
 // writeSeen moves one read-marker: the mark a reader leaves on somebody
 // else's comment. on=false takes it off again.
 func writeSeen(a writeArgs, on bool) (map[string]any, error) {
-	if err := writeWithRetryErr(a.file, func(content string) (string, error) {
-		lines, _, all := readParse(content)
-		hits := readSelect(all, a.sel)
-		switch {
-		case len(hits) == 0:
-			return "", fmt.Errorf("no comment matches %q", a.sel)
-		case len(hits) > 1:
-			return "", fmt.Errorf("%q is ambiguous — use an exact selector", a.sel)
-		}
-		n := hits[0]
-		if n.author == a.as {
-			return "", fmt.Errorf("that comment is your own — read-markers are for others' comments")
-		}
-		if on {
-			lines[n.start] = writeAddSeen(lines[n.start], a.as)
-		} else {
-			lines[n.start] = writeDropSeen(lines[n.start], a.as)
-		}
-		return strings.ReplaceAll(strings.Join(lines, "\n"), "\r\n", "\n"), nil
-	}); err != nil {
-		return nil, err
-	}
-	return map[string]any{"ok": true, "file": a.file, "target": a.sel, "as": a.as, "on": on}, nil
+	return writeSeenTargets(a, []string{a.sel}, on)
 }
 
 // writeDropSeen removes one name from a line's read-markers, keeping the
@@ -605,7 +634,12 @@ func writeDropSeen(line, name string) string {
 		}
 	}
 	if len(keep) == 0 {
-		return strings.TrimRight(strings.Replace(line, m[0], "", 1), " ")
+		span := writeSeenRe.FindStringIndex(line)
+		start := span[0]
+		if start > 0 && line[start-1] == ' ' {
+			start--
+		}
+		return line[:start] + line[span[1]:]
 	}
 	return strings.Replace(line, m[0], "<!--seen:"+strings.Join(keep, ",")+"-->", 1)
 }
@@ -702,6 +736,10 @@ func runReply(args []string) {
 // CLI prints and the API returns. Writing a comment is an operation, not a
 // new copy of the whole file.
 func writeReply(a writeArgs) (map[string]any, error) {
+	requested, err := writeRequestedTime(a.requestedTime)
+	if err != nil {
+		return nil, err
+	}
 	body := a.text
 	if strings.TrimSpace(body) == "" {
 		return nil, fmt.Errorf("empty body")
@@ -749,8 +787,8 @@ func writeReply(a writeArgs) (map[string]any, error) {
 				return content, nil // the words are already there: write nothing
 			}
 		}
-		stamp = writeUniqueStamp(content, time.Now())
-		item := writeItemLines(indent, a.opener, a.as, stamp, "", body)
+		stamp = writeUniqueStamp(content, requested)
+		item := writeItemLinesMode(indent, a.opener, a.as, stamp, "", body, a.literalBody)
 		// the seen-marker goes on what you ANSWERED, wherever the reply lands
 		lines[target.start] = writeAddSeen(lines[target.start], a.as)
 		placed = "under"
@@ -776,7 +814,7 @@ func writeReply(a writeArgs) (map[string]any, error) {
 	}
 	writeLogNote(a.file, stamp)
 	return map[string]any{"ok": true, "time": stamp, "file": a.file,
-		"target": a.sel, "line": line, "placed": placed}, nil
+		"target": a.sel, "line": line, "placed": placed, "requested_time": a.requestedTime}, nil
 }
 
 func runThread(args []string) {
@@ -810,6 +848,10 @@ func runThread(args []string) {
 // writeThread opens a new thread and reports where it landed, the same
 // answer the CLI prints and the API returns.
 func writeThread(a writeArgs) (map[string]any, error) {
+	requested, err := writeRequestedTime(a.requestedTime)
+	if err != nil {
+		return nil, err
+	}
 	body := a.text
 	if strings.TrimSpace(body) == "" && a.title == "" {
 		return nil, fmt.Errorf("empty body")
@@ -861,8 +903,8 @@ func writeThread(a writeArgs) (map[string]any, error) {
 		default:
 			at = len(lines)
 		}
-		stamp = writeUniqueStamp(content, time.Now())
-		item := writeItemLines(0, !a.plain, a.as, stamp, a.title, body)
+		stamp = writeUniqueStamp(content, requested)
+		item := writeItemLinesMode(0, !a.plain, a.as, stamp, a.title, body, a.literalBody)
 		if a.plain {
 			item[0] += " <!--thread-->"
 		}
@@ -876,5 +918,5 @@ func writeThread(a writeArgs) (map[string]any, error) {
 		return map[string]any{"ok": true, "duplicate": true, "time": dup, "file": a.file, "line": dupLine}, nil
 	}
 	writeLogNote(a.file, stamp)
-	return map[string]any{"ok": true, "time": stamp, "file": a.file, "line": line}, nil
+	return map[string]any{"ok": true, "time": stamp, "file": a.file, "line": line, "requested_time": a.requestedTime}, nil
 }
