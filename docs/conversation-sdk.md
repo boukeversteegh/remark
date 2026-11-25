@@ -121,6 +121,12 @@ surrounding blank lines at the transport boundary: the reader excludes outer
 structural separators. Verify a staged write's exact `body_md` (root, separate
 subject) or `body_md_full` (reply) and its state changes before committing it.
 
+`reply -no-seen` preserves the addressed parent's read markers exactly, even
+when replying as the same author. Use this for historical replay or a transport
+that manages read state explicitly. It does not resolve/reopen the parent or
+remove somebody else's markers. Without the flag, the existing interactive
+behavior still marks the addressed parent seen by the replying author.
+
 ## Trust and persistence boundaries
 
 This interface parses syntax; it does not authenticate authors, reader names,

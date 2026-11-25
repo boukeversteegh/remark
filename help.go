@@ -43,6 +43,7 @@ Writing — the verbs:
   remark reply <file> <sel> [-subthread] [-json] -as <name> [-text|-file]
                                  answer AT THE TARGET'S LEVEL, stamped and
                                  seen-marked; -subthread nests, a repost no-ops
+                                 -no-seen preserves parent read markers
   remark thread <file> -as <name> [-title t] [-plain] [-json]
                  (-after <sel> | -section <h> | -end) [-text|-file|stdin]
                                  open a new thread root

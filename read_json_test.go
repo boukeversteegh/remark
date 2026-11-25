@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,6 +344,41 @@ func TestLiteralSDKWritesPreserveMarkdownAndMarkers(t *testing.T) {
 	}
 	if read().Threads[0].Messages[0].BodyMD != body {
 		t.Fatal("seen toggle removed Markdown hard break")
+	}
+}
+
+func TestReplyNoSeenPreservesHistoricalParentState(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "history.md")
+	original := "- [x] Alice (2020-01-02 03:04:05): Report  <!--seen:Bob,Carol-->\n"
+	os.WriteFile(file, []byte(original), 0600)
+	for index, author := range []string{"Alice", "Dave"} {
+		args := writeParseArgs([]string{file, "2020-01-02 03:04:05", "-no-seen", "-as", author, "-text", "Historical reply", "-again", "-literal-body"})
+		if !args.noSeen || args.as != author {
+			t.Fatal("-no-seen consumed a following argument")
+		}
+		args.requestedTime = fmt.Sprintf("2020-01-02 03:04:%02d", 6+index)
+		if _, err := writeReply(args); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(file)
+		if strings.Split(string(data), "\n")[0] != strings.TrimSuffix(original, "\n") {
+			t.Fatal("suppressed seen changed parent source")
+		}
+		doc, err := conversationJSON(data, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !doc.Threads[0].Resolved || strings.Join(doc.Threads[0].Messages[0].SeenBy, ",") != "Bob,Carol" {
+			t.Fatal("import fabricated parent read/resolution state")
+		}
+	}
+	if _, err := writeReply(writeArgs{file: file, sel: "2020-01-02 03:04:05", as: "Eve", text: "Normal interactive reply", again: true}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(file)
+	doc, _ := conversationJSON(data, false)
+	if strings.Join(doc.Threads[0].Messages[0].SeenBy, ",") != "Bob,Carol,Eve" {
+		t.Fatal("default reply read behavior changed")
 	}
 }
 

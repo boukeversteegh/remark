@@ -16,6 +16,8 @@ Historical thread/reply imports can request their original time with `-time`.
 `resolve` changes the author's resolution checkbox. CLI and desktop document
 writes now share an adjacent writer lock; concurrent image pastes never replace
 an existing image with the same suggested name.
+Historical imports can use `reply -no-seen` to preserve the original parent's
+read markers instead of adding a read event while replaying an old message.
 
 ## 2026-11-16
 

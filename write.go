@@ -44,6 +44,7 @@ type writeArgs struct {
 	requestedTime        string
 	seenOff, targetsJSON bool
 	literalBody          bool
+	noSeen               bool
 }
 
 // writeRecentDuplicate finds a comment by `as` among candidates carrying the
@@ -104,7 +105,7 @@ func writeParseArgs(args []string) writeArgs {
 		if j := strings.Index(key, "="); j >= 0 {
 			key, val = key[:j], key[j+1:]
 		} else if key != "end" && key != "plain" && key != "stdin" && key != "subthread" &&
-			key != "again" && key != "json" && key != "opener" && key != "off" && key != "targets-json" && key != "literal-body" && i+1 < len(args) {
+			key != "again" && key != "json" && key != "opener" && key != "off" && key != "targets-json" && key != "literal-body" && key != "no-seen" && i+1 < len(args) {
 			i++
 			val = args[i]
 		}
@@ -115,6 +116,8 @@ func writeParseArgs(args []string) writeArgs {
 			a.requestedTime = val
 		case "literal-body":
 			a.literalBody = true
+		case "no-seen":
+			a.noSeen = true
 		case "off":
 			a.seenOff = true
 		case "targets-json":
@@ -794,7 +797,9 @@ func writeReply(a writeArgs) (map[string]any, error) {
 		stamp = writeUniqueStamp(content, requested)
 		item := writeItemLinesMode(indent, a.opener, a.as, stamp, "", body, a.literalBody)
 		// the seen-marker goes on what you ANSWERED, wherever the reply lands
-		lines[target.start] = writeAddSeen(lines[target.start], a.as)
+		if !a.noSeen {
+			lines[target.start] = writeAddSeen(lines[target.start], a.as)
+		}
 		placed = "under"
 		if !nest {
 			placed = "beside"
