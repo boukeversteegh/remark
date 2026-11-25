@@ -256,7 +256,11 @@ func writeItemLinesMode(indent int, checkbox bool, author, ts, title, body strin
 	}
 	for _, l := range bodyLines {
 		if strings.TrimSpace(l) == "" {
-			out = append(out, "")
+			if literal {
+				out = append(out, bodyPad+l)
+			} else {
+				out = append(out, "")
+			}
 			continue
 		}
 		if len(l) >= minLead {

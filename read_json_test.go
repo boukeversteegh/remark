@@ -306,7 +306,7 @@ func TestConversationFullBodyDoesNotLoseReplyBoldLine(t *testing.T) {
 func TestLiteralSDKWritesPreserveMarkdownAndMarkers(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "literal.md")
 	os.WriteFile(file, []byte("# Notes\n"), 0600)
-	body := "Explanation  \n    code1\n    code2\n\n**bold**\n\n- list\n  - child"
+	body := "Explanation  \n    code1\n    code2\n\n**bold**\n\n- list\n  - child\n\n```\ncode\n    \nmore\n```"
 	a := writeArgs{file: file, as: "Alice", title: "Subject", text: body, literalBody: true, end: true, again: true}
 	root, err := writeThread(a)
 	if err != nil {
