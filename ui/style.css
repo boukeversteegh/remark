@@ -1767,10 +1767,20 @@ body.mobile .trow { padding: 7px 6px; font-size: 14px; }
   overflow: hidden; touch-action: none; cursor: grab;
 }
 #lightbox .lbstage:active { cursor: grabbing; }
-#lightbox .lbstage img {
-  max-width: 90vw; max-height: calc(100vh - 45px - 8vh); transform-origin: center; will-change: transform;
+#lightbox .lbstage .lbitem {
+  transform-origin: center;
   user-select: none; -webkit-user-drag: none; border-radius: 6px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
 }
+#lightbox .lbstage img.lbitem { max-width: 90vw; max-height: calc(100vh - 45px - 8vh); will-change: transform; }
+/* a diagram stays vector: no will-change, so a zoom redraws it sharp */
+#lightbox .lbstage .lbdiagram { flex: none; padding: 24px; background: var(--surface); border-radius: 10px; line-height: 0; }
+#lightbox .lbdiagram svg { display: block; }
+.mermaid-diagram:not(.failed) .mermaid-svg svg { cursor: zoom-in; }
+/* the toolbar stays (inside the native window it is the title bar and
+   holds the caption buttons) but steps back and takes no clicks while the
+   popout is up; the caption buttons are left untouched */
+#topbar > * { transition: opacity .15s; }
+body.lightbox-open #topbar > :not(.caption) { opacity: .3; pointer-events: none; }
 #lightbox .lbclose {
   position: absolute; top: 12px; right: 14px; z-index: 1; width: 36px; height: 36px; border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .25); background: rgba(0, 0, 0, .5); color: #fff;

@@ -4147,16 +4147,23 @@ window.addEventListener('DOMContentLoaded', () => {
 
 // image popout: click an image to see it large; wheel or pinch zooms
 // around the pointer, drag pans, double-click toggles 2x, Esc / the x / a
-// tap on the backdrop closes
+// tap on the backdrop closes. The same popout shows mermaid drawings
+// (openDiagramLightbox).
 function openLightbox(src, alt) {
+  const img = document.createElement('img');
+  img.draggable = false;
+  img.src = src;
+  img.alt = alt || '';
+  showLightbox(img);
+}
+function showLightbox(img) {
   if ($('#lightbox')) return;
   const lb = document.createElement('div');
   lb.id = 'lightbox';
-  lb.innerHTML = '<button class="lbclose" title="Close (Esc)">\u00d7</button><div class="lbstage"><img draggable="false"></div><div class="lbhint"></div>';
-  const img = lb.querySelector('img');
-  img.src = src;
-  img.alt = alt || '';
+  lb.innerHTML = '<button class="lbclose" title="Close (Esc)">\u00d7</button><div class="lbstage"></div><div class="lbhint"></div>';
+  img.classList.add('lbitem');
   const stage = lb.querySelector('.lbstage');
+  stage.appendChild(img);
   const hint = lb.querySelector('.lbhint');
   let scale = 1, tx = 0, ty = 0;
   const apply = () => {
@@ -4213,7 +4220,11 @@ function openLightbox(src, alt) {
     e.stopImmediatePropagation();
     close();
   };
-  const close = () => { lb.remove(); document.removeEventListener('keydown', onKey, true); };
+  const close = () => {
+    lb.remove();
+    document.body.classList.remove('lightbox-open');
+    document.removeEventListener('keydown', onKey, true);
+  };
   document.addEventListener('keydown', onKey, true);
   lb.querySelector('.lbclose').addEventListener('click', close);
   stage.addEventListener('click', e => { if (!moved && e.target === stage) close(); });
@@ -4221,11 +4232,46 @@ function openLightbox(src, alt) {
     if (scale !== 1) { scale = 1; tx = 0; ty = 0; apply(); } else zoomAt(2, e.clientX, e.clientY);
   });
   document.body.appendChild(lb);
+  document.body.classList.add('lightbox-open');
   apply();
 }
+// a mermaid drawing, enlarged to fill the screen below the toolbar. The
+// clone keeps the drawing's id, so its scoped <style> and marker references
+// still resolve; it sits on a panel because its colors are made for the
+// page background, not the dark backdrop. It is sized up front rather than
+// scaled by transform so the vector stays sharp.
+function openDiagramLightbox(svg) {
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  const r = svg.getBoundingClientRect();
+  const w = (vb && vb.width) || r.width, h = (vb && vb.height) || r.height;
+  if (!w || !h) return;
+  // innerWidth/innerHeight are real pixels; the svg's size is in CSS
+  // pixels of the zoomed body
+  const z = S.zoom || 1;
+  const pad = 24; // .lbdiagram padding, each side
+  const availW = (window.innerWidth / z) * 0.94 - 2 * pad;
+  const availH = ((window.innerHeight / z) - 45) * 0.92 - 2 * pad;
+  const fit = Math.min(availW / w, availH / h);
+  const copy = svg.cloneNode(true);
+  copy.style.maxWidth = 'none';
+  copy.setAttribute('width', Math.round(w * fit));
+  copy.setAttribute('height', Math.round(h * fit));
+  const panel = document.createElement('div');
+  panel.className = 'lbdiagram';
+  panel.appendChild(copy);
+  showLightbox(panel);
+}
 document.addEventListener('click', e => {
-  const im = e.target.closest && e.target.closest('#doc img, #rail img');
-  if (!im || e.target.closest('a')) return;
+  if (!e.target.closest || e.target.closest('a')) return;
+  const dia = e.target.closest('.mermaid-diagram:not(.failed) .mermaid-svg');
+  const svg = dia && dia.querySelector('svg');
+  if (svg) {
+    e.preventDefault();
+    openDiagramLightbox(svg);
+    return;
+  }
+  const im = e.target.closest('#doc img, #rail img');
+  if (!im) return;
   e.preventDefault();
   openLightbox(im.currentSrc || im.src, im.alt);
 });
